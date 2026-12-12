@@ -1,0 +1,105 @@
+"use strict";
+
+const { launchApp } = require("./app-launcher");
+const volumeAdapter = require("./volume-adapter");
+const { validateToolCall } = require("./response-validator");
+const { addressAppearsInText, parseHttpUrl } = require("./website-utils");
+
+function readToolName(toolCall) {
+  try {
+    return toolCall && typeof toolCall.tool === "string" ? toolCall.tool : null;
+  } catch {
+    return null;
+  }
+}
+
+function result(ok, tool, message) {
+  return { ok, tool, message };
+}
+
+function isHandlerResult(value) {
+  return (
+    value !== null &&
+    typeof value === "object" &&
+    typeof value.ok === "boolean" &&
+    typeof value.message === "string"
+  );
+}
+
+function createToolExecutor(handlers) {
+  return async function execute(toolCall, userCommand) {
+    let tool = readToolName(toolCall);
+
+    try {
+      const validated = validateToolCall(toolCall, userCommand);
+      tool = validated.tool;
+
+      if (tool === "none") {
+        return result(true, tool, "No action taken.");
+      }
+
+      if (tool === "open_website") {
+        const normalizedUrl = validated.arguments.url;
+        const parsedUrl = parseHttpUrl(normalizedUrl);
+        if (
+          !parsedUrl ||
+          (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") ||
+          parsedUrl.username ||
+          parsedUrl.password ||
+          !addressAppearsInText(normalizedUrl, userCommand)
+        ) {
+          return result(false, tool, "Website address failed validation.");
+        }
+      }
+
+      const handlerName = {
+        open_app: "openApp",
+        open_website: "openWebsite",
+        set_volume: "setVolume",
+        volume_up: "volumeUp",
+        volume_down: "volumeDown",
+      }[tool];
+      const handler = handlers && handlers[handlerName];
+
+      if (typeof handler !== "function") {
+        return result(false, tool, "Tool handler is not configured.");
+      }
+
+      let handlerResult;
+      switch (tool) {
+        case "open_app":
+          handlerResult = await handler(validated.arguments.application);
+          break;
+        case "open_website":
+          handlerResult = await handler(validated.arguments.url);
+          break;
+        case "set_volume":
+          handlerResult = await handler(validated.arguments.level);
+          break;
+        case "volume_up":
+        case "volume_down":
+          handlerResult = await handler();
+          break;
+        default:
+          return result(false, tool, "Tool is not supported.");
+      }
+
+      if (!isHandlerResult(handlerResult)) {
+        return result(false, tool, "Tool handler returned an invalid result.");
+      }
+      return result(handlerResult.ok, tool, handlerResult.message);
+    } catch {
+      return result(false, tool, "Tool execution failed.");
+    }
+  };
+}
+
+const execute = createToolExecutor({
+  openApp: launchApp,
+  openWebsite: undefined,
+  setVolume: volumeAdapter.setVolume,
+  volumeUp: volumeAdapter.volumeUp,
+  volumeDown: volumeAdapter.volumeDown,
+});
+
+module.exports = { createToolExecutor, execute };
