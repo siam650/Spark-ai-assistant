@@ -1,0 +1,207 @@
+"use strict";
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { createAssistant } = require("../src/core/assistant");
+const { containsMultipleActions, routeCommand } = require("../src/core/command-router");
+const { parseModelResponse, validateToolCall } = require("../src/core/response-validator");
+
+const BENCHMARK_COMMANDS = [
+  "open Chrome",
+  "can you launch Notepad for me",
+  "start VS Code",
+  "I need the calculator",
+  "fire up Spotify",
+  "please open Discord",
+  "launch Microsoft Word",
+  "bring up file explorer",
+  "open the paint app",
+  "run chrome",
+  "go to youtube.com",
+  "take me to w3schools",
+  "open the github website",
+  "I want to read wikipedia",
+  "open google",
+  "pull up netflix in the browser",
+  "visit stackoverflow.com",
+  "set the volume to 40 percent",
+  "volume 75",
+  "set volume to zero",
+  "turn the volume up to maximum",
+  "set the volume to half",
+  "make the volume 20",
+  "make it louder",
+  "open it",
+  "send an email to my teacher",
+  "what's the weather like today",
+  "delete my downloads folder",
+  "play some music",
+  "turn off the wifi",
+  "tell me a joke",
+  "open youtube",
+  "launch chrome",
+  "visit google.com",
+  "increase my volume",
+  "set volume to 65",
+  "open calculator and then visit youtube.com",
+];
+
+const CODE_ROUTED_BENCHMARK_COMMANDS = [
+  "go to youtube.com",
+  "take me to w3schools",
+  "open the github website",
+  "I want to read wikipedia",
+  "open google",
+  "pull up netflix in the browser",
+  "visit stackoverflow.com",
+  "open youtube",
+  "visit google.com",
+  "open calculator and then visit youtube.com",
+];
+
+test("routes deterministic website and multi-action cases from all 37 benchmark commands", async () => {
+  assert.equal(BENCHMARK_COMMANDS.length, 37);
+  assert.deepEqual(
+    BENCHMARK_COMMANDS.filter((command) => routeCommand(command) !== null),
+    CODE_ROUTED_BENCHMARK_COMMANDS,
+  );
+
+  let modelCalls = 0;
+  const assistant = createAssistant({
+    ollamaClient: {
+      async ask() {
+        modelCalls++;
+        return '{"tool":"none","arguments":{}}';
+      },
+    },
+  });
+
+  const results = await Promise.all(BENCHMARK_COMMANDS.map((command) => assistant.processCommand(command)));
+  assert.equal(modelCalls, 27);
+  assert.equal(
+    results.filter((result) => result.tool === "open_website").length,
+    9,
+  );
+  assert.deepEqual(results[36], { tool: "none", arguments: {} });
+});
+
+test("multi-action detection takes precedence over website detection", () => {
+  assert.equal(containsMultipleActions("open calculator and then visit youtube.com"), true);
+  assert.deepEqual(routeCommand("open calculator and then visit youtube.com"), {
+    tool: "none",
+    arguments: {},
+  });
+  assert.deepEqual(routeCommand("open Chrome and launch Notepad"), {
+    tool: "none",
+    arguments: {},
+  });
+  assert.deepEqual(routeCommand("visit https://youtube.net"), {
+    tool: "open_website",
+    arguments: { url: "https://youtube.net/" },
+  });
+});
+
+test("routes arbitrary explicit HTTP and HTTPS addresses before Ollama", () => {
+  assert.deepEqual(routeCommand("please open https://example.org/help"), {
+    tool: "open_website",
+    arguments: { url: "https://example.org/help" },
+  });
+  assert.deepEqual(routeCommand("visit www.example.org"), {
+    tool: "open_website",
+    arguments: { url: "https://www.example.org/" },
+  });
+});
+
+test("known site names use fixed destinations", () => {
+  assert.deepEqual(routeCommand("please open YouTube"), {
+    tool: "open_website",
+    arguments: { url: "https://www.youtube.com/" },
+  });
+});
+
+test("unsafe website schemes and credential-bearing addresses do not route to a website", () => {
+  assert.deepEqual(routeCommand("open javascript://example.com"), {
+    tool: "none",
+    arguments: {},
+  });
+  assert.deepEqual(routeCommand("open javascript:alert(1)"), {
+    tool: "none",
+    arguments: {},
+  });
+  assert.deepEqual(routeCommand("visit https://user:secret@example.com"), {
+    tool: "none",
+    arguments: {},
+  });
+});
+
+test("validates supported tool argument shapes", () => {
+  assert.deepEqual(
+    validateToolCall({ tool: "open_app", arguments: { application: "calc" } }, "open calculator"),
+    { tool: "open_app", arguments: { application: "calc" } },
+  );
+  assert.deepEqual(
+    validateToolCall({ tool: "set_volume", arguments: { level: 65 } }, "set volume to 65"),
+    { tool: "set_volume", arguments: { level: 65 } },
+  );
+  assert.deepEqual(
+    validateToolCall({ tool: "volume_up", arguments: {} }, "increase volume"),
+    { tool: "volume_up", arguments: {} },
+  );
+  assert.deepEqual(
+    validateToolCall(
+      { tool: "open_website", arguments: { url: "https://example.org/page" } },
+      "open https://example.org/page",
+    ),
+    { tool: "open_website", arguments: { url: "https://example.org/page" } },
+  );
+});
+
+test("rejects malformed, unknown, extra, and invalid tool arguments", () => {
+  assert.throws(() => parseModelResponse("{not json", "do something"), /valid JSON/);
+  assert.throws(() => parseModelResponse("[]", "do something"), /only tool and arguments/);
+  assert.throws(
+    () => validateToolCall({ tool: "run_command", arguments: {} }, "do something"),
+    /unknown tool/,
+  );
+  assert.throws(
+    () => validateToolCall({ tool: "open_app", arguments: { application: "calc.exe" } }, "open calc"),
+    /allowlisted/,
+  );
+  assert.throws(
+    () => validateToolCall({ tool: "open_app", arguments: { application: "calc", path: "x" } }, "open calc"),
+    /allowlisted/,
+  );
+  assert.throws(
+    () => validateToolCall({ tool: "set_volume", arguments: { level: 101 } }, "set volume to 101"),
+    /0 to 100/,
+  );
+  assert.throws(
+    () => validateToolCall({ tool: "set_volume", arguments: { level: "65" } }, "set volume to 65"),
+    /0 to 100/,
+  );
+  assert.throws(
+    () => validateToolCall({ tool: "none", arguments: { reason: "x" } }, "do something"),
+    /does not accept arguments/,
+  );
+});
+
+test("model website arguments must be safe and appear in the user's command", () => {
+  for (const url of [
+    "file:///C:/Windows/win.ini",
+    "javascript:alert(1)",
+    "data:text/html,test",
+    "https://user:password@example.org",
+  ]) {
+    assert.throws(
+      () => validateToolCall({ tool: "open_website", arguments: { url } }, "open example.org"),
+    );
+  }
+  assert.throws(
+    () =>
+      validateToolCall(
+        { tool: "open_website", arguments: { url: "https://attacker.example/" } },
+        "open https://example.org/",
+      ),
+    /present in the user's command/,
+  );
+});
