@@ -54,6 +54,9 @@ const CODE_ROUTED_BENCHMARK_COMMANDS = [
   "open google",
   "pull up netflix in the browser",
   "visit stackoverflow.com",
+  "set volume to zero",
+  "turn the volume up to maximum",
+  "set the volume to half",
   "make it louder",
   "open youtube",
   "visit google.com",
@@ -79,7 +82,7 @@ test("routes deterministic website, volume, and multi-action cases from all 37 b
   });
 
   const results = await Promise.all(BENCHMARK_COMMANDS.map((command) => assistant.processCommand(command)));
-  assert.equal(modelCalls, 25);
+  assert.equal(modelCalls, 22);
   assert.equal(
     results.filter((result) => result.tool === "open_website").length,
     9,
@@ -119,13 +122,46 @@ test("routes volume direction phrases before calling the model", async () => {
 test("leaves volume phrases with a level or number to the model", () => {
   for (const command of [
     "make it louder to 65",
-    "turn it down to half",
-    "raise the volume to zero",
-    "decrease the volume to maximum",
     "make it louder 42",
   ]) {
     assert.equal(routeCommand(command), null, command);
   }
+});
+
+test("routes volume level words in code only for clear volume commands", () => {
+  const cases = [
+    ["set volume to zero", { tool: "set_volume", arguments: { level: 0 } }],
+    ["set the sound to half", { tool: "set_volume", arguments: { level: 50 } }],
+    ["set audio to full", { tool: "set_volume", arguments: { level: 100 } }],
+    ["turn the volume up to maximum", { tool: "set_volume", arguments: { level: 100 } }],
+  ];
+  for (const [command, expected] of cases) {
+    assert.deepEqual(routeCommand(command), expected, command);
+  }
+});
+
+test("volume level rule leaves up phrases and numbers for existing handling", () => {
+  assert.deepEqual(routeCommand("turn it up"), {
+    tool: "volume_up",
+    arguments: {},
+  });
+  assert.equal(routeCommand("set volume to 65"), null);
+  assert.equal(routeCommand("set the volume to 65 percent"), null);
+  assert.deepEqual(routeCommand("louder"), {
+    tool: "volume_up",
+    arguments: {},
+  });
+});
+
+test("mixed volume level and second-action commands return none", () => {
+  assert.deepEqual(routeCommand("set volume to half and open Chrome"), {
+    tool: "none",
+    arguments: {},
+  });
+  assert.deepEqual(routeCommand("turn volume to maximum then visit youtube.com"), {
+    tool: "none",
+    arguments: {},
+  });
 });
 
 test("mixed volume directions and volume commands with another action return none", () => {
@@ -216,6 +252,10 @@ test("unsafe website schemes and credential-bearing addresses do not route to a 
 
 test("validates supported tool argument shapes", () => {
   assert.deepEqual(
+    validateToolCall({ tool: "answer", arguments: {} }, "explain how pointers work"),
+    { tool: "answer", arguments: {} },
+  );
+  assert.deepEqual(
     validateToolCall({ tool: "open_app", arguments: { application: "calc" } }, "open calculator"),
     { tool: "open_app", arguments: { application: "calc" } },
   );
@@ -261,6 +301,10 @@ test("rejects malformed, unknown, extra, and invalid tool arguments", () => {
   );
   assert.throws(
     () => validateToolCall({ tool: "none", arguments: { reason: "x" } }, "do something"),
+    /does not accept arguments/,
+  );
+  assert.throws(
+    () => validateToolCall({ tool: "answer", arguments: { reply: "hello" } }, "say hello"),
     /does not accept arguments/,
   );
 });

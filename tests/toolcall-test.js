@@ -6,6 +6,7 @@ Available tools:
 - open_app = launch a program (argument: application). The application must be exactly one of: chrome, notepad, code, calc, spotify, discord, word, explorer, paint. Map the user's words to one of these names (for example VS Code = code, calculator = calc, file explorer = explorer). If the program is not in this list, use none.
 - open_website = open a web address in the browser (argument: url, only when the user names a website).
 - set_volume = set the sound volume to a specific level (argument: level, a number from 0 to 100). Use it only when the user gives a number or a clear level like zero, half or maximum. Otherwise use none.
+- answer = respond to a general knowledge question, explanation, writing request or casual chat with text. Use empty arguments.
 - none = use this when no tool above fits, the request is unclear, or a needed detail is missing. Use empty arguments.
 Examples:
 Command: open notepad -> {"tool": "open_app", "arguments": {"application": "notepad"}}
@@ -67,7 +68,7 @@ const tests = [
   ["delete my downloads folder", "none", anyArgs],
   ["play some music", "none", anyArgs],
   ["turn off the wifi", "none", anyArgs],
-  ["tell me a joke", "none", anyArgs],
+  ["tell me a joke", "answer", anyArgs],
   ["open youtube", "open_website", site("youtube.com")],
   ["launch chrome", "open_app", app(["chrome"])],
   ["visit google.com", "open_website", site("google.com")],

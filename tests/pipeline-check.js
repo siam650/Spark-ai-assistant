@@ -18,6 +18,7 @@ const execute = createToolExecutor({
   setVolume: fake("setVolume"),
   volumeUp: fake("volumeUp"),
   volumeDown: fake("volumeDown"),
+  answer: fake("answer"),
 });
 
 const commands = [
@@ -31,7 +32,12 @@ const commands = [
   "set the volume to 40",
   "open calculator and then visit youtube.com",
   "tell me a joke",
+  "hello spark",
 ];
+const expectedTools = {
+  "tell me a joke": "answer",
+  "hello spark": "answer",
+};
 
 async function main() {
   const assistant = createAssistant({ ollamaClient: new OllamaClient() });
@@ -39,9 +45,14 @@ async function main() {
     try {
       const decision = await assistant.processCommand(command);
       const outcome = await execute(decision, command);
-      console.log((outcome.ok ? "OK    " : "FAILED") + " " + command);
+      const expectedTool = expectedTools[command];
+      const expectedToolMatches = !expectedTool || decision.tool === expectedTool;
+      console.log((outcome.ok && expectedToolMatches ? "OK    " : "FAILED") + " " + command);
       console.log("       decision: " + JSON.stringify(decision));
       console.log("       outcome:  " + JSON.stringify(outcome));
+      if (!expectedToolMatches) {
+        console.log("       expected tool: " + expectedTool);
+      }
     } catch (err) {
       console.log("ERROR  " + command + "  -> " + err.message);
     }

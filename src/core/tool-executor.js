@@ -40,6 +40,14 @@ function createToolExecutor(handlers) {
         return result(true, tool, "No action taken.");
       }
 
+      if (tool === "answer" && (
+        typeof userCommand !== "string" ||
+        userCommand.trim().length === 0 ||
+        userCommand.length > 500
+      )) {
+        return result(false, tool, "Answer command must be non-empty text of 500 characters or fewer.");
+      }
+
       if (tool === "open_website") {
         const normalizedUrl = validated.arguments.url;
         const parsedUrl = parseHttpUrl(normalizedUrl);
@@ -68,6 +76,7 @@ function createToolExecutor(handlers) {
         set_volume: "setVolume",
         volume_up: "volumeUp",
         volume_down: "volumeDown",
+        answer: "answer",
       }[tool];
       const handler = handlers && handlers[handlerName];
 
@@ -89,6 +98,9 @@ function createToolExecutor(handlers) {
         case "volume_up":
         case "volume_down":
           handlerResult = await handler();
+          break;
+        case "answer":
+          handlerResult = await handler(userCommand);
           break;
         default:
           return result(false, tool, "Tool is not supported.");

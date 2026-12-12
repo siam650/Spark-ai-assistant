@@ -44,13 +44,23 @@ function createOpenWebsiteHandler() {
 }
 
 function createService() {
-  const assistant = createAssistant({ ollamaClient: new OllamaClient() });
+  const ollamaClient = new OllamaClient();
+  const assistant = createAssistant({ ollamaClient });
   const execute = createToolExecutor({
     openApp: launchApp,
     openWebsite: createOpenWebsiteHandler(),
     setVolume: volumeAdapter.setVolume,
     volumeUp: volumeAdapter.volumeUp,
     volumeDown: volumeAdapter.volumeDown,
+    answer: async (text) => {
+      try {
+        return { ok: true, message: await ollamaClient.answer(text) };
+      } catch (error) {
+        const message =
+          error instanceof Error ? error.message : "The local AI could not generate a reply.";
+        return { ok: false, message };
+      }
+    },
   });
   return createCommandService({ assistant, execute });
 }

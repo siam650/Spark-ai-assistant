@@ -55,6 +55,7 @@ function validateArguments(tool, args, userCommand) {
       break;
     case "volume_up":
     case "volume_down":
+    case "answer":
     case "none":
       if (!hasExactKeys(args, [])) {
         throw new Error(tool + " does not accept arguments.");

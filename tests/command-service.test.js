@@ -103,6 +103,56 @@ test("maps Ollama connection and timeout failures to friendly messages", async (
   });
 });
 
+test("maps Ollama errors returned by the answer executor to friendly messages", async (t) => {
+  await t.test("answer request unreachable", async () => {
+    const service = createService({
+      processCommand: async () => ({ tool: "answer", arguments: {} }),
+      execute: async () => ({
+        ok: false,
+        tool: "answer",
+        message: "Could not reach Ollama at localhost:11434: refused",
+      }),
+    });
+    assert.deepEqual(await service.processCommand("hello"), {
+      ok: false,
+      tool: "answer",
+      message: "The local AI is not running. Start Ollama and try again.",
+    });
+  });
+
+  await t.test("answer request timed out", async () => {
+    const service = createService({
+      processCommand: async () => ({ tool: "answer", arguments: {} }),
+      execute: async () => ({
+        ok: false,
+        tool: "answer",
+        message: "Ollama answer request timed out after 60000 ms.",
+      }),
+    });
+    assert.deepEqual(await service.processCommand("hello"), {
+      ok: false,
+      tool: "answer",
+      message: "The local AI request timed out. Check Ollama and try again.",
+    });
+  });
+
+  await t.test("answer model is not installed", async () => {
+    const service = createService({
+      processCommand: async () => ({ tool: "answer", arguments: {} }),
+      execute: async () => ({
+        ok: false,
+        tool: "answer",
+        message: "Ollama returned HTTP status 404.",
+      }),
+    });
+    assert.deepEqual(await service.processCommand("hello"), {
+      ok: false,
+      tool: "answer",
+      message: "The answer model is not installed. Run: ollama pull qwen3:4b",
+    });
+  });
+});
+
 test("converts other errors to a friendly result without exposing error details", async () => {
   const service = createService({
     processCommand: async () => {

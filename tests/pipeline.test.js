@@ -25,6 +25,9 @@ test("assistant decisions execute safely through the full pipeline", async () =>
         if (command === "open notepad") {
           return '{"tool":"open_app","arguments":{"application":"notepad"}}';
         }
+        if (command === "explain how pointers work") {
+          return '{"tool":"answer","arguments":{}}';
+        }
         throw new Error("Unexpected model request");
       },
     },
@@ -35,6 +38,7 @@ test("assistant decisions execute safely through the full pipeline", async () =>
     setVolume: fakeHandler("setVolume", handlerCalls),
     volumeUp: fakeHandler("volumeUp", handlerCalls),
     volumeDown: fakeHandler("volumeDown", handlerCalls),
+    answer: fakeHandler("answer", handlerCalls),
   });
 
   const cases = [
@@ -109,4 +113,34 @@ test("assistant decisions execute safely through the full pipeline", async () =>
 
   assert.deepEqual(handlerCalls, cases.filter((entry) => entry.handler).map((entry) => entry.handler));
   assert.deepEqual(modelCalls, ["open notepad"]);
+});
+
+test("answer decision uses the original question and returns generated text", async () => {
+  const assistantCalls = [];
+  const handlerCalls = [];
+  const assistant = createAssistant({
+    ollamaClient: {
+      async ask(command) {
+        assistantCalls.push(command);
+        return '{"tool":"answer","arguments":{}}';
+      },
+    },
+  });
+  const execute = createToolExecutor({
+    answer: async (text) => {
+      handlerCalls.push(text);
+      return { ok: true, message: "Pointers store memory addresses." };
+    },
+  });
+  const command = "explain how pointers work";
+  const decision = await assistant.processCommand(command);
+
+  assert.deepEqual(decision, { tool: "answer", arguments: {} });
+  assert.deepEqual(await execute(decision, command), {
+    ok: true,
+    tool: "answer",
+    message: "Pointers store memory addresses.",
+  });
+  assert.deepEqual(assistantCalls, [command]);
+  assert.deepEqual(handlerCalls, [command]);
 });

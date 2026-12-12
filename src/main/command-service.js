@@ -8,6 +8,20 @@ function getErrorMessage(error) {
   }
 }
 
+function getFriendlyOllamaMessage(message, tool) {
+  if (typeof message !== "string") return null;
+  if (tool === "answer" && /Ollama returned HTTP status 404/i.test(message)) {
+    return "The answer model is not installed. Run: ollama pull qwen3:4b";
+  }
+  if (/could not reach ollama|cannot reach ollama/i.test(message)) {
+    return "The local AI is not running. Start Ollama and try again.";
+  }
+  if (/timed out/i.test(message)) {
+    return "The local AI request timed out. Check Ollama and try again.";
+  }
+  return null;
+}
+
 function createCommandService({ assistant, execute }) {
   if (!assistant || typeof assistant.processCommand !== "function") {
     throw new Error("An assistant with a processCommand(text) method is required.");
@@ -32,23 +46,20 @@ function createCommandService({ assistant, execute }) {
       }
 
       busy = true;
+      let decisionTool = null;
       try {
         const decision = await assistant.processCommand(text);
-        return await execute(decision, text);
+        decisionTool =
+          decision && typeof decision.tool === "string" ? decision.tool : null;
+        const outcome = await execute(decision, text);
+        if (outcome && outcome.ok === false && outcome.tool === "answer") {
+          const friendlyMessage = getFriendlyOllamaMessage(outcome.message, outcome.tool);
+          if (friendlyMessage) return { ...outcome, message: friendlyMessage };
+        }
+        return outcome;
       } catch (error) {
-        const message = getErrorMessage(error);
-        if (/could not reach ollama|cannot reach ollama/i.test(message)) {
-          return {
-            ok: false,
-            message: "The local AI is not running. Start Ollama and try again.",
-          };
-        }
-        if (/timed out/i.test(message)) {
-          return {
-            ok: false,
-            message: "The local AI request timed out. Check Ollama and try again.",
-          };
-        }
+        const friendlyMessage = getFriendlyOllamaMessage(getErrorMessage(error), decisionTool);
+        if (friendlyMessage) return { ok: false, message: friendlyMessage };
         return {
           ok: false,
           message: "Something went wrong while processing your command. Please try again.",

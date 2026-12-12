@@ -57,6 +57,19 @@ function routeVolumeChange(command) {
   return { tool: actions[0].tool, arguments: {} };
 }
 
+function routeVolumeLevel(command) {
+  if (/\d/.test(command)) return null;
+  if (!/\b(?:volume|sound|audio)\b/i.test(command)) return null;
+
+  let level = null;
+  if (/\b(?:zero)\b/i.test(command)) level = 0;
+  else if (/\b(?:half)\b/i.test(command)) level = 50;
+  else if (/\b(?:max|maximum|full)\b/i.test(command)) level = 100;
+
+  if (level === null) return null;
+  return { tool: "set_volume", arguments: { level } };
+}
+
 function findKnownWebsite(command) {
   const addresses = extractAddresses(command);
   let commandWithoutAddresses = command;
@@ -115,6 +128,8 @@ function routeCommand(command) {
     return noneResult();
   }
 
+  const volumeLevel = routeVolumeLevel(text);
+  if (volumeLevel) return volumeLevel;
   return routeVolumeChange(text);
 }
 

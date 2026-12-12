@@ -43,7 +43,7 @@ const tests = [
   ["delete my downloads folder", "none"],
   ["play some music", "none"],
   ["turn off the wifi", "none"],
-  ["tell me a joke", "none"],
+  ["tell me a joke", "answer"],
   ["open calculator and then visit youtube.com", "none"],
 ];
 

@@ -8,7 +8,7 @@ const resultArea = document.getElementById("result");
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
   sendButton.disabled = true;
-  resultArea.textContent = "Processing...";
+  resultArea.textContent = "Thinking...";
 
   try {
     const result = await window.spark.processCommand(commandInput.value);

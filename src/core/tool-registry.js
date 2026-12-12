@@ -38,6 +38,7 @@ const TOOL_NAMES = Object.freeze([
   "set_volume",
   "volume_up",
   "volume_down",
+  "answer",
   "none",
 ]);
 

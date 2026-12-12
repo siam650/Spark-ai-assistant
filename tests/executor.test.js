@@ -22,6 +22,7 @@ function fakeHandlers(overrides = {}) {
     setVolume: async (level) => ({ ok: true, message: "volume " + level }),
     volumeUp: async () => ({ ok: true, message: "volume increased" }),
     volumeDown: async () => ({ ok: true, message: "volume decreased" }),
+    answer: async (text) => ({ ok: true, message: "answer to " + text }),
     ...overrides,
   };
 }
@@ -49,6 +50,10 @@ test("executor dispatches each executable tool to the matching handler", async (
       calls.push(["volumeDown"]);
       return { ok: true, message: "down handled" };
     },
+    answer: async (text) => {
+      calls.push(["answer", text]);
+      return { ok: true, message: "answer handled" };
+    },
   });
 
   const results = [
@@ -60,6 +65,7 @@ test("executor dispatches each executable tool to the matching handler", async (
     await execute(toolCall("set_volume", { level: 65 }), "set volume to 65"),
     await execute(toolCall("volume_up"), "turn it up"),
     await execute(toolCall("volume_down"), "turn it down"),
+    await execute(toolCall("answer"), "explain how pointers work"),
   ];
 
   assert.deepEqual(calls, [
@@ -68,10 +74,11 @@ test("executor dispatches each executable tool to the matching handler", async (
     ["setVolume", 65],
     ["volumeUp"],
     ["volumeDown"],
+    ["answer", "explain how pointers work"],
   ]);
   assert.deepEqual(
     results.map(({ ok }) => ok),
-    [true, true, true, true, true],
+    [true, true, true, true, true, true],
   );
 });
 
@@ -80,7 +87,7 @@ test("invalid calls are rejected before any handler runs", async () => {
   const execute = createToolExecutor(
     fakeHandlers(
       Object.fromEntries(
-        ["openApp", "openWebsite", "setVolume", "volumeUp", "volumeDown"].map((name) => [
+        ["openApp", "openWebsite", "setVolume", "volumeUp", "volumeDown", "answer"].map((name) => [
           name,
           async () => {
             handlerCalls++;
@@ -173,12 +180,36 @@ test("none succeeds without invoking a handler", async () => {
     }),
   );
 
-  assert.deepEqual(await execute(toolCall("none"), "tell me a joke"), {
+  assert.deepEqual(await execute(toolCall("none"), "what is the weather today"), {
     ok: true,
     tool: "none",
     message: "No action taken.",
   });
   assert.equal(handlerCalls, 0);
+});
+
+test("answer handler receives the original validated command", async () => {
+  const received = [];
+  const execute = createToolExecutor({
+    answer: async (text) => {
+      received.push(text);
+      return { ok: true, message: "Pointers are variables containing addresses." };
+    },
+  });
+
+  assert.deepEqual(
+    await execute(toolCall("answer"), "  explain how pointers work  "),
+    {
+      ok: true,
+      tool: "answer",
+      message: "Pointers are variables containing addresses.",
+    },
+  );
+  assert.deepEqual(received, ["  explain how pointers work  "]);
+  assert.equal(
+    (await execute(toolCall("answer"), "x".repeat(501))).ok,
+    false,
+  );
 });
 
 test("unconfigured allowlisted apps return not configured without spawning", async () => {

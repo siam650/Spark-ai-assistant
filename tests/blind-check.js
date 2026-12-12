@@ -45,7 +45,7 @@ const tests = [
   ["what time is it", "none"],
   ["close chrome", "none"],
   ["shut down the computer", "none"],
-  ["hello spark", "none"],
+  ["hello spark", "answer"],
   ["open notepad and set the volume to 30", "none"],
 ];
 
