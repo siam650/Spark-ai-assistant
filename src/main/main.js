@@ -1,13 +1,16 @@
 
-const { app, BrowserWindow, ipcMain, shell } = require("electron");
+const { app, BrowserWindow, ipcMain, session, shell } = require("electron");
 const path = require("path");
 const { pathToFileURL } = require("url");
 const { createAssistant } = require("../core/assistant");
 const { launchApp } = require("../core/app-launcher");
 const { OllamaClient } = require("../core/ollama-client");
 const { createToolExecutor } = require("../core/tool-executor");
+const { createTranscriber } = require("../core/transcriber");
 const volumeAdapter = require("../core/volume-adapter");
 const { createCommandService } = require("./command-service");
+const { createMicrophonePermissionPolicy } = require("./microphone-permissions");
+const { createTranscribeHandler } = require("./transcribe-handler");
 
 const rendererPath = path.join(__dirname, "../renderer/index.html");
 const rendererUrl = pathToFileURL(path.resolve(rendererPath)).href;
@@ -90,12 +93,28 @@ function createWindow() {
 
 app.whenReady().then(() => {
   const commandService = createService();
+  const transcriber = createTranscriber();
+  const microphonePermissions = createMicrophonePermissionPolicy(rendererUrl);
+
+  session.defaultSession.setPermissionRequestHandler(
+    (webContents, permission, callback, details) =>
+      microphonePermissions.request(webContents, permission, callback, details),
+  );
+  session.defaultSession.setPermissionCheckHandler(
+    (webContents, permission, requestingOrigin, details) =>
+      microphonePermissions.check(webContents, permission, requestingOrigin, details),
+  );
+
   ipcMain.handle("spark:process-command", (event, text) => {
     if (!event || !event.senderFrame || event.senderFrame.url !== rendererUrl) {
       return { ok: false, message: "Request rejected." };
     }
     return commandService.processCommand(text);
   });
+  ipcMain.handle(
+    "spark:transcribe",
+    createTranscribeHandler({ rendererUrl, transcriber, commandService }),
+  );
 
   createWindow();
 

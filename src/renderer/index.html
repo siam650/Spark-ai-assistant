@@ -41,6 +41,11 @@
       padding: 10px 16px;
     }
 
+    #hold-to-talk {
+      margin-top: 16px;
+      touch-action: none;
+    }
+
     #result {
       min-height: 1.5em;
       overflow-wrap: anywhere;
@@ -49,6 +54,7 @@
       overflow-y: auto;
     }
   </style>
+  <script src="./wav-encoder.js" defer></script>
   <script src="./renderer.js" defer></script>
 </head>
 <body>
@@ -59,6 +65,7 @@
       <input id="command-input" type="text" autocomplete="off">
       <button id="send-button" type="submit">Send</button>
     </form>
+    <button id="hold-to-talk" type="button">Hold to talk</button>
     <p id="result" role="status" aria-live="polite"></p>
   </main>
 </body>

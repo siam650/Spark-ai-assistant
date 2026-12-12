@@ -25,6 +25,7 @@ async function runSubmit(resultOrError) {
   const form = createElement();
   const commandInput = createElement();
   const sendButton = createElement();
+  const holdToTalkButton = createElement();
   const resultArea = createElement();
 
   commandInput.value = "open notepad";
@@ -34,6 +35,7 @@ async function runSubmit(resultOrError) {
     "command-form": form,
     "command-input": commandInput,
     "send-button": sendButton,
+    "hold-to-talk": holdToTalkButton,
     result: resultArea,
   };
 
