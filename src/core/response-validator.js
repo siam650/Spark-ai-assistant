@@ -1,6 +1,7 @@
 "use strict";
 
-const { APP_NAMES, TOOL_NAMES } = require("./tool-registry");
+const { APP_NAMES, KNOWN_WEBSITES, TOOL_NAMES } = require("./tool-registry");
+const { findKnownWebsite } = require("./command-router");
 const { addressAppearsInText, parseHttpUrl } = require("./website-utils");
 
 function isRecord(value) {
@@ -30,11 +31,16 @@ function validateArguments(tool, args, userCommand) {
       }
       const url = parseHttpUrl(args.url);
       if (!url) throw new Error("open_website requires a valid HTTP or HTTPS URL without credentials.");
-      if (!addressAppearsInText(args.url, userCommand)) {
+      const isFixedKnownDestination =
+        Object.values(KNOWN_WEBSITES).includes(url.href) &&
+        typeof userCommand === "string" &&
+        findKnownWebsite(userCommand) === url.href;
+      const isUserProvidedAddress =
+        typeof userCommand === "string" && addressAppearsInText(args.url, userCommand);
+      if (!isFixedKnownDestination && !isUserProvidedAddress) {
         throw new Error("open_website URL must be present in the user's command.");
       }
-      args.url = url.href;
-      break;
+      return { url: url.href };
     }
     case "set_volume":
       if (
@@ -57,6 +63,7 @@ function validateArguments(tool, args, userCommand) {
     default:
       throw new Error("Unsupported tool.");
   }
+  return args;
 }
 
 function validateToolCall(value, userCommand) {
@@ -68,8 +75,8 @@ function validateToolCall(value, userCommand) {
   }
 
   const args = value.arguments;
-  validateArguments(value.tool, args, userCommand);
-  return { tool: value.tool, arguments: args };
+  const normalizedArguments = validateArguments(value.tool, args, userCommand);
+  return { tool: value.tool, arguments: normalizedArguments };
 }
 
 function parseModelResponse(content, userCommand) {

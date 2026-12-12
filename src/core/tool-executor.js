@@ -3,6 +3,8 @@
 const { launchApp } = require("./app-launcher");
 const volumeAdapter = require("./volume-adapter");
 const { validateToolCall } = require("./response-validator");
+const { findKnownWebsite } = require("./command-router");
+const { KNOWN_WEBSITES } = require("./tool-registry");
 const { addressAppearsInText, parseHttpUrl } = require("./website-utils");
 
 function readToolName(toolCall) {
@@ -41,12 +43,20 @@ function createToolExecutor(handlers) {
       if (tool === "open_website") {
         const normalizedUrl = validated.arguments.url;
         const parsedUrl = parseHttpUrl(normalizedUrl);
+        const isFixedKnownDestination =
+          parsedUrl &&
+          Object.values(KNOWN_WEBSITES).includes(parsedUrl.href) &&
+          typeof userCommand === "string" &&
+          findKnownWebsite(userCommand) === parsedUrl.href;
+        const isUserProvidedAddress =
+          typeof userCommand === "string" &&
+          addressAppearsInText(normalizedUrl, userCommand);
         if (
           !parsedUrl ||
           (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") ||
           parsedUrl.username ||
           parsedUrl.password ||
-          !addressAppearsInText(normalizedUrl, userCommand)
+          (!isFixedKnownDestination && !isUserProvidedAddress)
         ) {
           return result(false, tool, "Website address failed validation.");
         }

@@ -118,4 +118,4 @@ function routeCommand(command) {
   return routeVolumeChange(text);
 }
 
-module.exports = { containsMultipleActions, routeCommand };
+module.exports = { containsMultipleActions, findKnownWebsite, routeCommand };

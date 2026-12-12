@@ -285,3 +285,34 @@ test("model website arguments must be safe and appear in the user's command", ()
     /present in the user's command/,
   );
 });
+
+test("validator accepts fixed known-site destinations only when the user names that site", () => {
+  const cases = [
+    ["open youtube", "https://www.youtube.com", "https://www.youtube.com/"],
+    ["go to youtube.com", "https://www.youtube.com/", "https://www.youtube.com/"],
+    ["open google", "https://www.google.com/", "https://www.google.com/"],
+    ["take me to w3schools", "https://www.w3schools.com/", "https://www.w3schools.com/"],
+  ];
+
+  for (const [command, suppliedUrl, normalizedUrl] of cases) {
+    const original = { tool: "open_website", arguments: { url: suppliedUrl } };
+    const validated = validateToolCall(original, command);
+    assert.deepEqual(validated, {
+      tool: "open_website",
+      arguments: { url: normalizedUrl },
+    });
+    assert.equal(original.arguments.url, suppliedUrl);
+    assert.notEqual(validated.arguments, original.arguments);
+  }
+});
+
+test("validator rejects a fixed known-site destination the user did not request", () => {
+  assert.throws(
+    () =>
+      validateToolCall(
+        { tool: "open_website", arguments: { url: "https://www.netflix.com/" } },
+        "open youtube",
+      ),
+    /present in the user's command/,
+  );
+});
