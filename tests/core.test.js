@@ -54,12 +54,14 @@ const CODE_ROUTED_BENCHMARK_COMMANDS = [
   "open google",
   "pull up netflix in the browser",
   "visit stackoverflow.com",
+  "make it louder",
   "open youtube",
   "visit google.com",
+  "increase my volume",
   "open calculator and then visit youtube.com",
 ];
 
-test("routes deterministic website and multi-action cases from all 37 benchmark commands", async () => {
+test("routes deterministic website, volume, and multi-action cases from all 37 benchmark commands", async () => {
   assert.equal(BENCHMARK_COMMANDS.length, 37);
   assert.deepEqual(
     BENCHMARK_COMMANDS.filter((command) => routeCommand(command) !== null),
@@ -77,12 +79,64 @@ test("routes deterministic website and multi-action cases from all 37 benchmark 
   });
 
   const results = await Promise.all(BENCHMARK_COMMANDS.map((command) => assistant.processCommand(command)));
-  assert.equal(modelCalls, 27);
+  assert.equal(modelCalls, 25);
   assert.equal(
     results.filter((result) => result.tool === "open_website").length,
     9,
   );
   assert.deepEqual(results[36], { tool: "none", arguments: {} });
+});
+
+test("routes volume direction phrases before calling the model", async () => {
+  const cases = [
+    ["make it louder", "volume_up"],
+    ["turn it up", "volume_up"],
+    ["louder", "volume_up"],
+    ["raise the volume", "volume_up"],
+    ["increase my volume", "volume_up"],
+    ["make it quieter", "volume_down"],
+    ["turn it down", "volume_down"],
+    ["lower the volume", "volume_down"],
+    ["decrease the volume", "volume_down"],
+  ];
+  let modelCalls = 0;
+  const assistant = createAssistant({
+    ollamaClient: {
+      async ask() {
+        modelCalls++;
+        return '{"tool":"none","arguments":{}}';
+      },
+    },
+  });
+
+  for (const [command, tool] of cases) {
+    assert.deepEqual(routeCommand(command), { tool, arguments: {} }, command);
+    assert.deepEqual(await assistant.processCommand(command), { tool, arguments: {} }, command);
+  }
+  assert.equal(modelCalls, 0);
+});
+
+test("leaves volume phrases with a level or number to the model", () => {
+  for (const command of [
+    "make it louder to 65",
+    "turn it down to half",
+    "raise the volume to zero",
+    "decrease the volume to maximum",
+    "make it louder 42",
+  ]) {
+    assert.equal(routeCommand(command), null, command);
+  }
+});
+
+test("mixed volume directions and volume commands with another action return none", () => {
+  for (const command of [
+    "louder and quieter",
+    "turn it up and then turn it down",
+    "make it louder and open Chrome",
+    "lower the volume and visit youtube.com",
+  ]) {
+    assert.deepEqual(routeCommand(command), { tool: "none", arguments: {} }, command);
+  }
 });
 
 test("multi-action detection takes precedence over website detection", () => {

@@ -4,15 +4,57 @@ const { KNOWN_WEBSITES, KNOWN_WEBSITE_DOMAINS } = require("./tool-registry");
 const { extractAddresses, parseHttpUrl } = require("./website-utils");
 
 const ACTION_PATTERN =
-  /\b(?:open|launch|start|run|visit|go\s+to|take\s+me\s+to|bring\s+up|pull\s+up|browse|set|increase|decrease|turn|make|play|send|delete|close|search|find|tell|read)\b/gi;
+  /\b(?:open|launch|start|run|visit|go\s+to|take\s+me\s+to|bring\s+up|pull\s+up|browse|set|increase|decrease|raise|lower|turn|make|play|send|delete|close|search|find|tell|read)\b/gi;
+
+const VOLUME_UP_PATTERN =
+  /\b(?:make\s+(?:it|the\s+volume)\s+louder|turn\s+(?:it|the\s+volume)\s+up|louder|raise\s+(?:(?:my|the)\s+)?volume|increase\s+(?:(?:my|the)\s+)?volume|(?:turn\s+)?(?:(?:my|the)\s+)?volume\s+up)\b/gi;
+const VOLUME_DOWN_PATTERN =
+  /\b(?:make\s+(?:it|the\s+volume)\s+quieter|turn\s+(?:it|the\s+volume)\s+down|quieter|lower\s+(?:(?:my|the)\s+)?volume|decrease\s+(?:(?:my|the)\s+)?volume|(?:turn\s+)?(?:(?:my|the)\s+)?volume\s+down)\b/gi;
 
 function noneResult() {
   return { tool: "none", arguments: {} };
 }
 
+function findMatches(command, pattern) {
+  return Array.from(command.matchAll(new RegExp(pattern.source, pattern.flags)));
+}
+
+function findVolumeActions(command) {
+  return [
+    ...findMatches(command, VOLUME_UP_PATTERN).map((match) => ({
+      tool: "volume_up",
+      start: match.index,
+      end: match.index + match[0].length,
+    })),
+    ...findMatches(command, VOLUME_DOWN_PATTERN).map((match) => ({
+      tool: "volume_down",
+      start: match.index,
+      end: match.index + match[0].length,
+    })),
+  ].sort((left, right) => left.start - right.start);
+}
+
 function containsMultipleActions(command) {
-  const actions = command.match(ACTION_PATTERN) || [];
-  return actions.length > 1;
+  const volumeActions = findVolumeActions(command);
+  const otherActions = findMatches(command, ACTION_PATTERN).filter(
+    (match) =>
+      !volumeActions.some(
+        (action) => match.index >= action.start && match.index < action.end,
+      ),
+  );
+  return volumeActions.length + otherActions.length > 1;
+}
+
+function routeVolumeChange(command) {
+  const actions = findVolumeActions(command);
+  const hasUp = actions.some((action) => action.tool === "volume_up");
+  const hasDown = actions.some((action) => action.tool === "volume_down");
+
+  if (hasUp && hasDown) return noneResult();
+  if (actions.length === 0) return null;
+  if (/\d|\b(?:zero|half|maximum)\b/i.test(command)) return null;
+
+  return { tool: actions[0].tool, arguments: {} };
 }
 
 function findKnownWebsite(command) {
@@ -71,7 +113,7 @@ function routeCommand(command) {
     return noneResult();
   }
 
-  return null;
+  return routeVolumeChange(text);
 }
 
 module.exports = { containsMultipleActions, routeCommand };
