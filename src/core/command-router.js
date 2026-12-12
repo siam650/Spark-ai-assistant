@@ -11,8 +11,10 @@ const VOLUME_UP_PATTERN =
 const VOLUME_DOWN_PATTERN =
   /\b(?:make\s+(?:it|the\s+volume)\s+quieter|turn\s+(?:it|the\s+volume)\s+down|quieter|lower\s+(?:(?:my|the)\s+)?volume|decrease\s+(?:(?:my|the)\s+)?volume|(?:turn\s+)?(?:(?:my|the)\s+)?volume\s+down)\b/gi;
 
-function noneResult() {
-  return { tool: "none", arguments: {} };
+function noneResult(reason) {
+  const result = { tool: "none", arguments: {} };
+  if (reason) result.reason = reason;
+  return result;
 }
 
 function findMatches(command, pattern) {
@@ -50,7 +52,7 @@ function routeVolumeChange(command) {
   const hasUp = actions.some((action) => action.tool === "volume_up");
   const hasDown = actions.some((action) => action.tool === "volume_down");
 
-  if (hasUp && hasDown) return noneResult();
+  if (hasUp && hasDown) return noneResult("multiple_actions");
   if (actions.length === 0) return null;
   if (/\d|\b(?:zero|half|maximum)\b/i.test(command)) return null;
 
@@ -109,7 +111,7 @@ function routeCommand(command) {
   }
 
   const text = command.trim();
-  if (containsMultipleActions(text)) return noneResult();
+  if (containsMultipleActions(text)) return noneResult("multiple_actions");
 
   const unsafeScheme = text.match(/\b([a-z][a-z\d+.-]*):/i);
   if (unsafeScheme && !/^https?$/i.test(unsafeScheme[1])) return noneResult();

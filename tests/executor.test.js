@@ -188,6 +188,25 @@ test("none succeeds without invoking a handler", async () => {
   assert.equal(handlerCalls, 0);
 });
 
+test("multi-action none decisions return the one-action-at-a-time message", async () => {
+  const execute = createToolExecutor({});
+  assert.deepEqual(
+    await execute(
+      {
+        tool: "none",
+        arguments: {},
+        reason: "multiple_actions",
+      },
+      "open calculator and then visit youtube.com",
+    ),
+    {
+      ok: true,
+      tool: "none",
+      message: "I can only do one thing at a time. Please ask for one thing.",
+    },
+  );
+});
+
 test("answer handler receives the original validated command", async () => {
   const received = [];
   const execute = createToolExecutor({

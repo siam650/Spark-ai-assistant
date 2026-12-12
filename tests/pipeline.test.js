@@ -79,7 +79,11 @@ test("assistant decisions execute safely through the full pipeline", async () =>
     },
     {
       command: "open calculator and then visit youtube.com",
-      decision: { tool: "none", arguments: {} },
+      decision: {
+        tool: "none",
+        arguments: {},
+        reason: "multiple_actions",
+      },
       handler: null,
     },
   ];
@@ -106,7 +110,10 @@ test("assistant decisions execute safely through the full pipeline", async () =>
       assert.deepEqual(result, {
         ok: true,
         tool: "none",
-        message: "No action taken.",
+        message:
+          decision.reason === "multiple_actions"
+            ? "I can only do one thing at a time. Please ask for one thing."
+            : "No action taken.",
       });
     }
   }

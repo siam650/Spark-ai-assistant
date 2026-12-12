@@ -33,10 +33,29 @@ function createToolExecutor(handlers) {
     let tool = readToolName(toolCall);
 
     try {
-      const validated = validateToolCall(toolCall, userCommand);
+      let validationInput = toolCall;
+      if (
+        toolCall &&
+        typeof toolCall === "object" &&
+        Object.prototype.hasOwnProperty.call(toolCall, "reason")
+      ) {
+        validationInput = { tool: toolCall.tool, arguments: toolCall.arguments };
+      }
+      const validated = validateToolCall(validationInput, userCommand);
       tool = validated.tool;
 
       if (tool === "none") {
+        if (
+          toolCall &&
+          typeof toolCall === "object" &&
+          toolCall.reason === "multiple_actions"
+        ) {
+          return result(
+            true,
+            tool,
+            "I can only do one thing at a time. Please ask for one thing.",
+          );
+        }
         return result(true, tool, "No action taken.");
       }
 

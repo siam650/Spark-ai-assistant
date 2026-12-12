@@ -87,7 +87,11 @@ test("routes deterministic website, volume, and multi-action cases from all 37 b
     results.filter((result) => result.tool === "open_website").length,
     9,
   );
-  assert.deepEqual(results[36], { tool: "none", arguments: {} });
+  assert.deepEqual(results[36], {
+    tool: "none",
+    arguments: {},
+    reason: "multiple_actions",
+  });
 });
 
 test("routes volume direction phrases before calling the model", async () => {
@@ -157,10 +161,12 @@ test("mixed volume level and second-action commands return none", () => {
   assert.deepEqual(routeCommand("set volume to half and open Chrome"), {
     tool: "none",
     arguments: {},
+    reason: "multiple_actions",
   });
   assert.deepEqual(routeCommand("turn volume to maximum then visit youtube.com"), {
     tool: "none",
     arguments: {},
+    reason: "multiple_actions",
   });
 });
 
@@ -171,7 +177,11 @@ test("mixed volume directions and volume commands with another action return non
     "make it louder and open Chrome",
     "lower the volume and visit youtube.com",
   ]) {
-    assert.deepEqual(routeCommand(command), { tool: "none", arguments: {} }, command);
+    assert.deepEqual(
+      routeCommand(command),
+      { tool: "none", arguments: {}, reason: "multiple_actions" },
+      command,
+    );
   }
 });
 
@@ -180,10 +190,12 @@ test("multi-action detection takes precedence over website detection", () => {
   assert.deepEqual(routeCommand("open calculator and then visit youtube.com"), {
     tool: "none",
     arguments: {},
+    reason: "multiple_actions",
   });
   assert.deepEqual(routeCommand("open Chrome and launch Notepad"), {
     tool: "none",
     arguments: {},
+    reason: "multiple_actions",
   });
   assert.deepEqual(routeCommand("visit https://youtube.net"), {
     tool: "open_website",

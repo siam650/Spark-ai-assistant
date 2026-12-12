@@ -20,5 +20,7 @@ form.addEventListener("submit", async (event) => {
     resultArea.textContent = "Could not send the command. Please try again.";
   } finally {
     sendButton.disabled = false;
+    commandInput.value = "";
+    commandInput.focus();
   }
 });
