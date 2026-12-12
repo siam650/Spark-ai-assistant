@@ -1,6 +1,59 @@
 
-const { app, BrowserWindow } = require("electron");
+const { app, BrowserWindow, ipcMain, shell } = require("electron");
 const path = require("path");
+const { pathToFileURL } = require("url");
+const { createAssistant } = require("../core/assistant");
+const { launchApp } = require("../core/app-launcher");
+const { OllamaClient } = require("../core/ollama-client");
+const { createToolExecutor } = require("../core/tool-executor");
+const volumeAdapter = require("../core/volume-adapter");
+const { createCommandService } = require("./command-service");
+
+const rendererPath = path.join(__dirname, "../renderer/index.html");
+const rendererUrl = pathToFileURL(path.resolve(rendererPath)).href;
+
+function createOpenWebsiteHandler() {
+  return async function openWebsite(value) {
+    if (typeof value !== "string") {
+      return { ok: false, message: "Website address failed validation." };
+    }
+
+    let url;
+    try {
+      url = new URL(value);
+    } catch {
+      return { ok: false, message: "Website address failed validation." };
+    }
+
+    if (
+      (url.protocol !== "http:" && url.protocol !== "https:") ||
+      !url.hostname ||
+      url.username ||
+      url.password
+    ) {
+      return { ok: false, message: "Website address failed validation." };
+    }
+
+    try {
+      await shell.openExternal(url.href);
+      return { ok: true, message: "Website opened." };
+    } catch {
+      return { ok: false, message: "Could not open the website." };
+    }
+  };
+}
+
+function createService() {
+  const assistant = createAssistant({ ollamaClient: new OllamaClient() });
+  const execute = createToolExecutor({
+    openApp: launchApp,
+    openWebsite: createOpenWebsiteHandler(),
+    setVolume: volumeAdapter.setVolume,
+    volumeUp: volumeAdapter.volumeUp,
+    volumeDown: volumeAdapter.volumeDown,
+  });
+  return createCommandService({ assistant, execute });
+}
 
 function createWindow() {
   const mainWindow = new BrowserWindow({
@@ -17,12 +70,23 @@ function createWindow() {
     }
   });
 
-  mainWindow.loadFile(
-    path.join(__dirname, "../renderer/index.html")
-  );
+  mainWindow.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  mainWindow.webContents.on("will-navigate", (event, navigationUrl) => {
+    if (navigationUrl !== rendererUrl) event.preventDefault();
+  });
+
+  mainWindow.loadFile(rendererPath);
 }
 
 app.whenReady().then(() => {
+  const commandService = createService();
+  ipcMain.handle("spark:process-command", (event, text) => {
+    if (!event || !event.senderFrame || event.senderFrame.url !== rendererUrl) {
+      return { ok: false, message: "Request rejected." };
+    }
+    return commandService.processCommand(text);
+  });
+
   createWindow();
 
   app.on("activate", () => {

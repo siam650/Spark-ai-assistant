@@ -4,6 +4,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'">
   <title>SPARK AI Assistant</title>
   <style>
     body {
@@ -20,12 +21,42 @@
       color: #60a5fa;
       letter-spacing: 8px;
     }
+
+    main {
+      width: min(90vw, 520px);
+    }
+
+    form {
+      display: flex;
+      gap: 8px;
+    }
+
+    input {
+      flex: 1;
+      min-width: 0;
+      padding: 10px;
+    }
+
+    button {
+      padding: 10px 16px;
+    }
+
+    #result {
+      min-height: 1.5em;
+      overflow-wrap: anywhere;
+    }
   </style>
+  <script src="./renderer.js" defer></script>
 </head>
 <body>
   <main>
     <h1>SPARK</h1>
-    <p>Your AI assistant is getting ready.</p>
+    <form id="command-form">
+      <label for="command-input">Command</label>
+      <input id="command-input" type="text" autocomplete="off">
+      <button id="send-button" type="submit">Send</button>
+    </form>
+    <p id="result" role="status" aria-live="polite"></p>
   </main>
 </body>
 </html>

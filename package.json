@@ -4,7 +4,7 @@
   "description": "An open-source offline-first AI voice assistant for Windows.",
   "main": "src/main/main.js",
   "scripts": {
-    "test": "node --test tests/core.test.js tests/ollama-client.test.js tests/executor.test.js tests/pipeline.test.js",
+    "test": "node --test tests/core.test.js tests/ollama-client.test.js tests/executor.test.js tests/pipeline.test.js tests/command-service.test.js",
     "start": "electron ."
   },
   "repository": {
