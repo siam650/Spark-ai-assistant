@@ -63,7 +63,9 @@ function findKnownWebsite(command) {
   for (const address of addresses) {
     commandWithoutAddresses = commandWithoutAddresses.replace(address, " ");
   }
-  const lowerCommand = commandWithoutAddresses.toLowerCase();
+  const lowerCommand = commandWithoutAddresses
+    .replace(/\bgoogle\s+chrome\b/gi, " ")
+    .toLowerCase();
 
   for (const [name, url] of Object.entries(KNOWN_WEBSITES)) {
     const aliasPattern = new RegExp(

@@ -173,6 +173,32 @@ test("known site names use fixed destinations", () => {
   });
 });
 
+test("does not treat Google inside Google Chrome as a website request", async () => {
+  assert.equal(routeCommand("open google chrome"), null);
+
+  const assistant = createAssistant({
+    ollamaClient: {
+      async ask(command) {
+        assert.equal(command, "open google chrome");
+        return '{"tool":"open_app","arguments":{"application":"chrome"}}';
+      },
+    },
+  });
+  assert.deepEqual(await assistant.processCommand("open google chrome"), {
+    tool: "open_app",
+    arguments: { application: "chrome" },
+  });
+});
+
+test("Google website requests still route to the fixed destination", () => {
+  const expected = {
+    tool: "open_website",
+    arguments: { url: "https://www.google.com/" },
+  };
+  assert.deepEqual(routeCommand("open google"), expected);
+  assert.deepEqual(routeCommand("visit google.com"), expected);
+});
+
 test("unsafe website schemes and credential-bearing addresses do not route to a website", () => {
   assert.deepEqual(routeCommand("open javascript://example.com"), {
     tool: "none",
