@@ -1,6 +1,6 @@
 "use strict";
 
-const { routeCommand } = require("./command-router");
+const { hasWebsiteIntent, routeCommand } = require("./command-router");
 const { parseModelResponse } = require("./response-validator");
 
 function createAssistant({ ollamaClient }) {
@@ -18,7 +18,11 @@ function createAssistant({ ollamaClient }) {
       if (routed) return routed;
 
       const content = await ollamaClient.ask(command);
-      return parseModelResponse(content, command);
+      const decision = parseModelResponse(content, command);
+      if (decision.tool === "open_website" && !hasWebsiteIntent(command)) {
+        return { tool: "answer", arguments: {} };
+      }
+      return decision;
     },
   };
 }

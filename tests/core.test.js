@@ -3,7 +3,11 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { createAssistant } = require("../src/core/assistant");
-const { containsMultipleActions, routeCommand } = require("../src/core/command-router");
+const {
+  containsMultipleActions,
+  hasWebsiteIntent,
+  routeCommand,
+} = require("../src/core/command-router");
 const { parseModelResponse, validateToolCall } = require("../src/core/response-validator");
 
 const BENCHMARK_COMMANDS = [
@@ -282,6 +286,97 @@ test("website name routing avoids questions and ambiguous mentions", () => {
       command,
     );
   }
+});
+
+test("website names and typed addresses require clear navigation intent", () => {
+  for (const command of [
+    "write a short poem about instagram",
+    "give me tips for growing on youtube",
+    "what is github.com",
+    "my facebook is slow today",
+    "I love youtube",
+    "tell me a joke about gmail",
+  ]) {
+    assert.equal(routeCommand(command), null, command);
+  }
+
+  const cases = [
+    ["open instagram", "https://www.instagram.com/"],
+    ["go to instagram", "https://www.instagram.com/"],
+    ["instagram", "https://www.instagram.com/"],
+    ["github.com", "https://github.com/"],
+    ["go to https://example.com", "https://example.com/"],
+    ["visit stackoverflow.com", "https://stackoverflow.com/"],
+    ["I want to see facebook", "https://www.facebook.com/"],
+    ["check gmail", "https://mail.google.com/"],
+    ["I d like to browse wikipedia", "https://www.wikipedia.org/"],
+    ["open the github website", "https://github.com/"],
+  ];
+
+  for (const [command, url] of cases) {
+    assert.deepEqual(
+      routeCommand(command),
+      { tool: "open_website", arguments: { url } },
+      command,
+    );
+  }
+});
+
+test("model website decisions require website intent", async () => {
+  const modelUrls = new Map([
+    ["what is github.com", "https://github.com/"],
+    ["tell me about youtube.com", "https://youtube.com/"],
+    ["my facebook.com account is slow", "https://facebook.com/"],
+  ]);
+  let modelCalls = 0;
+  const assistant = createAssistant({
+    ollamaClient: {
+      async ask(command) {
+        modelCalls++;
+        return JSON.stringify({
+          tool: "open_website",
+          arguments: { url: modelUrls.get(command) },
+        });
+      },
+    },
+  });
+
+  for (const command of modelUrls.keys()) {
+    assert.deepEqual(
+      await assistant.processCommand(command),
+      { tool: "answer", arguments: {} },
+      command,
+    );
+    assert.equal(hasWebsiteIntent(command), false, command);
+  }
+  assert.equal(modelCalls, 3);
+});
+
+test("website navigation and bare addresses route in code with website intent", async () => {
+  const cases = [
+    ["visit github.com", "https://github.com/"],
+    ["go to https://example.com", "https://example.com/"],
+    ["github.com", "https://github.com/"],
+  ];
+  let modelCalls = 0;
+  const assistant = createAssistant({
+    ollamaClient: {
+      async ask() {
+        modelCalls++;
+        return '{"tool":"none","arguments":{}}';
+      },
+    },
+  });
+
+  for (const [command, url] of cases) {
+    assert.equal(hasWebsiteIntent(command), true, command);
+    assert.deepEqual(
+      await assistant.processCommand(command),
+      { tool: "open_website", arguments: { url } },
+      command,
+    );
+  }
+  assert.equal(modelCalls, 0);
 });
 
 test("routes Google Chrome to the app rather than the Google website", async () => {

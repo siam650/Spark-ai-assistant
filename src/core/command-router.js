@@ -16,6 +16,8 @@ const VOLUME_UP_PATTERN =
 const VOLUME_DOWN_PATTERN =
   /\b(?:make\s+(?:it|the\s+volume)\s+quieter|turn\s+(?:it|the\s+volume)\s+down|quieter|lower\s+(?:(?:my|the)\s+)?volume|decrease\s+(?:(?:my|the)\s+)?volume|(?:turn\s+)?(?:(?:my|the)\s+)?volume\s+down)\b/gi;
 const AMBIGUOUS_WEBSITE_NAMES = new Set(["drive", "yt", "gemini"]);
+const WEBSITE_NAVIGATION_PATTERN =
+  /\b(?:open|go\s+to|visit|launch|start|show\s+me|take\s+me\s+to|bring\s+up|pull\s+up|browse|check|fire\s+up|head\s+to|navigate\s+to)\b/;
 
 function noneResult(reason) {
   const result = { tool: "none", arguments: {} };
@@ -78,6 +80,67 @@ function routeVolumeLevel(command) {
   return { tool: "set_volume", arguments: { level } };
 }
 
+function normalizeWebsiteCommand(command) {
+  return command
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function startsWithQuestionOrDifference(command) {
+  return (
+    /^(?:(?:what|who|why|how|when|where|which|is|are|does|do)\b|can\s+you\s+explain\b|tell\s+me\s+about\b|explain\b)/i.test(
+      command.trim(),
+    ) || /\bdifference\s+between\b/i.test(command)
+  );
+}
+
+function hasWebsiteNavigationPhrase(command) {
+  const normalizedCommand = normalizeWebsiteCommand(command);
+  return (
+    WEBSITE_NAVIGATION_PATTERN.test(normalizedCommand) ||
+    /\bi want to (?:read|use|see|watch|visit|browse|open|check)\b/.test(
+      normalizedCommand,
+    ) ||
+    /\bi d like to (?:read|use|see|watch|visit|browse|open|check)\b/.test(
+      normalizedCommand,
+    ) ||
+    /\blet s (?:go to|open|visit)\b/.test(normalizedCommand)
+  );
+}
+
+function isWholeAddressCommand(command, address) {
+  return (
+    command
+      .replace(address, " ")
+      .replace(/[^\p{L}\p{N}\s]/gu, " ")
+      .replace(/\s+/g, " ")
+      .trim().length === 0
+  );
+}
+
+function canRouteTypedAddress(command, addresses) {
+  return (
+    !startsWithQuestionOrDifference(command) &&
+    (hasWebsiteNavigationPhrase(command) ||
+      addresses.some((address) => isWholeAddressCommand(command, address)))
+  );
+}
+
+function hasWebsiteIntent(command) {
+  if (typeof command !== "string" || startsWithQuestionOrDifference(command)) {
+    return false;
+  }
+
+  const addresses = extractAddresses(command);
+  return (
+    hasWebsiteNavigationPhrase(command) ||
+    findKnownWebsite(command) !== null ||
+    canRouteTypedAddress(command, addresses)
+  );
+}
+
 function findKnownWebsite(command) {
   const addresses = extractAddresses(command);
   let commandWithoutAddresses = command;
@@ -88,11 +151,7 @@ function findKnownWebsite(command) {
     .replace(/\bgoogle\s+chrome\b/gi, " ")
     .toLowerCase();
 
-  const startsWithQuestion = /^(?:(?:what|who|why|how|when|where|which|is|are|does|do)\b|can\s+you\s+explain\b|tell\s+me\s+about\b|explain\b)/i.test(
-    command.trim(),
-  );
-  const asksDifference = /\bdifference\s+between\b/i.test(command);
-  if (!startsWithQuestion && !asksDifference) {
+  if (!startsWithQuestionOrDifference(command)) {
     const names = [
       ...Object.entries(KNOWN_WEBSITES),
       ...Object.entries(KNOWN_WEBSITE_ALIASES).map(([alias, name]) => [
@@ -107,11 +166,8 @@ function findKnownWebsite(command) {
     }));
 
     names.sort((left, right) => right.name.length - left.name.length);
-    const normalizedCommand = command
-      .toLowerCase()
-      .replace(/[^\p{L}\p{N}\s]/gu, " ")
-      .replace(/\s+/g, " ")
-      .trim();
+    const normalizedCommand = normalizeWebsiteCommand(command);
+    const hasNavigationPhrase = hasWebsiteNavigationPhrase(command);
 
     for (const { name, url, canonicalName } of names) {
       if (AMBIGUOUS_WEBSITE_NAMES.has(name)) {
@@ -126,6 +182,8 @@ function findKnownWebsite(command) {
         }
       }
 
+      if (!hasNavigationPhrase && normalizedCommand !== name) continue;
+
       const aliasPattern = new RegExp(
         "(^|[^a-z0-9])" + name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "([^a-z0-9]|$)",
         "i",
@@ -133,6 +191,8 @@ function findKnownWebsite(command) {
       if (aliasPattern.test(lowerCommand)) return KNOWN_WEBSITES[canonicalName] || url;
     }
   }
+
+  if (!canRouteTypedAddress(command, addresses)) return null;
 
   for (const address of addresses) {
     const parsed = parseHttpUrl(address);
@@ -196,7 +256,7 @@ function routeCommand(command) {
   }
 
   const addresses = extractAddresses(text);
-  if (addresses.length > 0) {
+  if (addresses.length > 0 && canRouteTypedAddress(text, addresses)) {
     const parsed = parseHttpUrl(addresses[0]);
     if (parsed) {
       return { tool: "open_website", arguments: { url: parsed.href } };
@@ -212,4 +272,9 @@ function routeCommand(command) {
   return routeVolumeChange(text);
 }
 
-module.exports = { containsMultipleActions, findKnownWebsite, routeCommand };
+module.exports = {
+  containsMultipleActions,
+  findKnownWebsite,
+  hasWebsiteIntent,
+  routeCommand,
+};
