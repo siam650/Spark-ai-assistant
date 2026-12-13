@@ -47,6 +47,11 @@ const BENCHMARK_COMMANDS = [
 ];
 
 const CODE_ROUTED_BENCHMARK_COMMANDS = [
+  "open Chrome",
+  "start VS Code",
+  "please open Discord",
+  "launch Microsoft Word",
+  "run chrome",
   "go to youtube.com",
   "take me to w3schools",
   "open the github website",
@@ -59,6 +64,7 @@ const CODE_ROUTED_BENCHMARK_COMMANDS = [
   "set the volume to half",
   "make it louder",
   "open youtube",
+  "launch chrome",
   "visit google.com",
   "increase my volume",
   "open calculator and then visit youtube.com",
@@ -82,7 +88,7 @@ test("routes deterministic website, volume, and multi-action cases from all 37 b
   });
 
   const results = await Promise.all(BENCHMARK_COMMANDS.map((command) => assistant.processCommand(command)));
-  assert.equal(modelCalls, 22);
+  assert.equal(modelCalls, 16);
   assert.equal(
     results.filter((result) => result.tool === "open_website").length,
     9,
@@ -221,21 +227,24 @@ test("known site names use fixed destinations", () => {
   });
 });
 
-test("does not treat Google inside Google Chrome as a website request", async () => {
-  assert.equal(routeCommand("open google chrome"), null);
+test("routes Google Chrome to the app rather than the Google website", async () => {
+  const expected = {
+    tool: "open_app",
+    arguments: { application: "chrome" },
+  };
+  assert.deepEqual(routeCommand("open google chrome"), expected);
 
+  let modelCalls = 0;
   const assistant = createAssistant({
     ollamaClient: {
-      async ask(command) {
-        assert.equal(command, "open google chrome");
-        return '{"tool":"open_app","arguments":{"application":"chrome"}}';
+      async ask() {
+        modelCalls++;
+        return '{"tool":"none","arguments":{}}';
       },
     },
   });
-  assert.deepEqual(await assistant.processCommand("open google chrome"), {
-    tool: "open_app",
-    arguments: { application: "chrome" },
-  });
+  assert.deepEqual(await assistant.processCommand("open google chrome"), expected);
+  assert.equal(modelCalls, 0);
 });
 
 test("Google website requests still route to the fixed destination", () => {

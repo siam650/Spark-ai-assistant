@@ -2,6 +2,7 @@
 
 const { KNOWN_WEBSITES, KNOWN_WEBSITE_DOMAINS } = require("./tool-registry");
 const { extractAddresses, parseHttpUrl } = require("./website-utils");
+const { APP_ALIASES } = require("./app-aliases");
 
 const ACTION_PATTERN =
   /\b(?:open|launch|start|run|visit|go\s+to|take\s+me\s+to|bring\s+up|pull\s+up|browse|set|increase|decrease|raise|lower|turn|make|play|send|delete|close|search|find|tell|read)\b/gi;
@@ -105,6 +106,32 @@ function findKnownWebsite(command) {
   return null;
 }
 
+function normalizeAppCommand(command) {
+  let normalized = command
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]/gu, "")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  while (/^(?:please|can you|could you|hey|umm|uh)\s+/.test(normalized)) {
+    normalized = normalized.replace(/^(?:please|can you|could you|hey|umm|uh)\s+/, "");
+  }
+  return normalized.replace(/(?:\s+(?:please|for me))+$/, "").trim();
+}
+
+function routeAppAlias(command) {
+  const normalized = normalizeAppCommand(command);
+  const match = normalized.match(/^(open|launch|start|run)\s+(?:the\s+)?(.+)$/);
+  if (!match) return null;
+
+  for (const [application, aliases] of Object.entries(APP_ALIASES)) {
+    if (aliases.includes(match[2])) {
+      return { tool: "open_app", arguments: { application } };
+    }
+  }
+  return null;
+}
+
 function routeCommand(command) {
   if (typeof command !== "string" || command.trim().length === 0) {
     return noneResult();
@@ -129,6 +156,9 @@ function routeCommand(command) {
     }
     return noneResult();
   }
+
+  const appAlias = routeAppAlias(text);
+  if (appAlias) return appAlias;
 
   const volumeLevel = routeVolumeLevel(text);
   if (volumeLevel) return volumeLevel;
