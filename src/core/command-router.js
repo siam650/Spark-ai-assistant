@@ -239,6 +239,29 @@ function routeAppAlias(command) {
   return null;
 }
 
+function routeFolder(command) {
+  const normalized = normalizeAppCommand(command);
+  const match = normalized.match(
+    /^(?:open|show|go to|show me|take me to) (?:(?:my|the) )?(desktop|documents|document|docs|downloads|download|music|pictures|photos|videos|video)(?: folders?)?$/,
+  );
+  if (!match) return null;
+
+  const folder = {
+    desktop: "desktop",
+    documents: "documents",
+    document: "documents",
+    docs: "documents",
+    downloads: "downloads",
+    download: "downloads",
+    music: "music",
+    pictures: "pictures",
+    photos: "pictures",
+    videos: "videos",
+    video: "videos",
+  }[match[1]];
+  return { tool: "open_folder", arguments: { folder } };
+}
+
 function routeCommand(command) {
   if (typeof command !== "string" || command.trim().length === 0) {
     return noneResult();
@@ -266,6 +289,9 @@ function routeCommand(command) {
 
   const appAlias = routeAppAlias(text);
   if (appAlias) return appAlias;
+
+  const folder = routeFolder(text);
+  if (folder) return folder;
 
   const volumeLevel = routeVolumeLevel(text);
   if (volumeLevel) return volumeLevel;

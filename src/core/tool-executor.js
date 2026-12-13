@@ -92,6 +92,7 @@ function createToolExecutor(handlers) {
       const handlerName = {
         open_app: "openApp",
         open_website: "openWebsite",
+        open_folder: "openFolder",
         set_volume: "setVolume",
         volume_up: "volumeUp",
         volume_down: "volumeDown",
@@ -110,6 +111,9 @@ function createToolExecutor(handlers) {
           break;
         case "open_website":
           handlerResult = await handler(validated.arguments.url);
+          break;
+        case "open_folder":
+          handlerResult = await handler(validated.arguments.folder);
           break;
         case "set_volume":
           handlerResult = await handler(validated.arguments.level);

@@ -51,9 +51,19 @@ const KNOWN_WEBSITE_DOMAINS = Object.freeze({
   "stackoverflow.com": "stackoverflow",
 });
 
+const FOLDER_NAMES = Object.freeze([
+  "desktop",
+  "documents",
+  "downloads",
+  "music",
+  "pictures",
+  "videos",
+]);
+
 const TOOL_NAMES = Object.freeze([
   "open_app",
   "open_website",
+  "open_folder",
   "set_volume",
   "volume_up",
   "volume_down",
@@ -66,5 +76,6 @@ module.exports = {
   KNOWN_WEBSITES,
   KNOWN_WEBSITE_ALIASES,
   KNOWN_WEBSITE_DOMAINS,
+  FOLDER_NAMES,
   TOOL_NAMES,
 };

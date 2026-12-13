@@ -46,12 +46,42 @@ function createOpenWebsiteHandler() {
   };
 }
 
+function createOpenFolderHandler() {
+  const folderPaths = Object.freeze({
+    desktop: "desktop",
+    documents: "documents",
+    downloads: "downloads",
+    music: "music",
+    pictures: "pictures",
+    videos: "videos",
+  });
+
+  return async function openFolder(folderName) {
+    if (!Object.prototype.hasOwnProperty.call(folderPaths, folderName)) {
+      return { ok: false, message: "Could not open that folder." };
+    }
+    const pathName = folderPaths[folderName];
+
+    try {
+      const folderPath = app.getPath(pathName);
+      const error = await shell.openPath(folderPath);
+      if (typeof error === "string" && error.length > 0) {
+        return { ok: false, message: "Could not open that folder." };
+      }
+      return { ok: true, message: "Opened " + folderName + "." };
+    } catch {
+      return { ok: false, message: "Could not open that folder." };
+    }
+  };
+}
+
 function createService() {
   const ollamaClient = new OllamaClient();
   const assistant = createAssistant({ ollamaClient });
   const execute = createToolExecutor({
     openApp: launchApp,
     openWebsite: createOpenWebsiteHandler(),
+    openFolder: createOpenFolderHandler(),
     setVolume: volumeAdapter.setVolume,
     volumeUp: volumeAdapter.volumeUp,
     volumeDown: volumeAdapter.volumeDown,

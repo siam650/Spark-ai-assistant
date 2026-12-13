@@ -1,6 +1,11 @@
 "use strict";
 
-const { APP_NAMES, KNOWN_WEBSITES, TOOL_NAMES } = require("./tool-registry");
+const {
+  APP_NAMES,
+  FOLDER_NAMES,
+  KNOWN_WEBSITES,
+  TOOL_NAMES,
+} = require("./tool-registry");
 const { findKnownWebsite } = require("./command-router");
 const { addressAppearsInText, parseHttpUrl } = require("./website-utils");
 
@@ -23,6 +28,11 @@ function validateArguments(tool, args, userCommand) {
     case "open_app":
       if (!hasExactKeys(args, ["application"]) || !APP_NAMES.includes(args.application)) {
         throw new Error("open_app requires one allowlisted application name.");
+      }
+      break;
+    case "open_folder":
+      if (!hasExactKeys(args, ["folder"]) || !FOLDER_NAMES.includes(args.folder)) {
+        throw new Error("open_folder requires one allowlisted folder name.");
       }
       break;
     case "open_website": {
