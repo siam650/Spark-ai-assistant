@@ -11,7 +11,12 @@ const { createToolExecutor } = require("../src/core/tool-executor");
 
 test("exports frozen aliases only for allowlisted application names", () => {
   assert.equal(Object.isFrozen(APP_ALIASES), true);
-  assert.deepEqual(Object.keys(APP_ALIASES).sort(), APP_NAMES.slice().sort());
+  assert.deepEqual(
+    Object.keys(APP_ALIASES).sort(),
+    APP_NAMES.filter((application) => application !== "spotify").sort(),
+  );
+  assert.equal(APP_NAMES.includes("spotify"), true);
+  assert.equal(Object.prototype.hasOwnProperty.call(APP_ALIASES, "spotify"), false);
   for (const aliases of Object.values(APP_ALIASES)) {
     assert.equal(Object.isFrozen(aliases), true);
     for (const alias of aliases) {
@@ -100,6 +105,10 @@ test("preserves website routing and routes Google Chrome to the app", () => {
   assert.deepEqual(routeCommand("open google chrome"), {
     tool: "open_app",
     arguments: { application: "chrome" },
+  });
+  assert.deepEqual(routeCommand("open spotify"), {
+    tool: "open_website",
+    arguments: { url: "https://open.spotify.com/" },
   });
 });
 

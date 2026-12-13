@@ -1,6 +1,10 @@
 "use strict";
 
-const { KNOWN_WEBSITES, KNOWN_WEBSITE_DOMAINS } = require("./tool-registry");
+const {
+  KNOWN_WEBSITES,
+  KNOWN_WEBSITE_ALIASES,
+  KNOWN_WEBSITE_DOMAINS,
+} = require("./tool-registry");
 const { extractAddresses, parseHttpUrl } = require("./website-utils");
 const { APP_ALIASES } = require("./app-aliases");
 
@@ -11,6 +15,7 @@ const VOLUME_UP_PATTERN =
   /\b(?:make\s+(?:it|the\s+volume)\s+louder|turn\s+(?:it|the\s+volume)\s+up|louder|raise\s+(?:(?:my|the)\s+)?volume|increase\s+(?:(?:my|the)\s+)?volume|(?:turn\s+)?(?:(?:my|the)\s+)?volume\s+up)\b/gi;
 const VOLUME_DOWN_PATTERN =
   /\b(?:make\s+(?:it|the\s+volume)\s+quieter|turn\s+(?:it|the\s+volume)\s+down|quieter|lower\s+(?:(?:my|the)\s+)?volume|decrease\s+(?:(?:my|the)\s+)?volume|(?:turn\s+)?(?:(?:my|the)\s+)?volume\s+down)\b/gi;
+const AMBIGUOUS_WEBSITE_NAMES = new Set(["drive", "yt", "gemini"]);
 
 function noneResult(reason) {
   const result = { tool: "none", arguments: {} };
@@ -83,12 +88,50 @@ function findKnownWebsite(command) {
     .replace(/\bgoogle\s+chrome\b/gi, " ")
     .toLowerCase();
 
-  for (const [name, url] of Object.entries(KNOWN_WEBSITES)) {
-    const aliasPattern = new RegExp(
-      "(^|[^a-z0-9])" + name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "([^a-z0-9]|$)",
-      "i",
-    );
-    if (aliasPattern.test(lowerCommand)) return url;
+  const startsWithQuestion = /^(?:(?:what|who|why|how|when|where|which|is|are|does|do)\b|can\s+you\s+explain\b|tell\s+me\s+about\b|explain\b)/i.test(
+    command.trim(),
+  );
+  const asksDifference = /\bdifference\s+between\b/i.test(command);
+  if (!startsWithQuestion && !asksDifference) {
+    const names = [
+      ...Object.entries(KNOWN_WEBSITES),
+      ...Object.entries(KNOWN_WEBSITE_ALIASES).map(([alias, name]) => [
+        alias,
+        KNOWN_WEBSITES[name],
+        name,
+      ]),
+    ].map(([name, url, canonicalName]) => ({
+      name,
+      url,
+      canonicalName: canonicalName || name,
+    }));
+
+    names.sort((left, right) => right.name.length - left.name.length);
+    const normalizedCommand = command
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}\s]/gu, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+
+    for (const { name, url, canonicalName } of names) {
+      if (AMBIGUOUS_WEBSITE_NAMES.has(name)) {
+        const escapedName = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        const explicitRequest = new RegExp(
+          "^(?:open|go to|visit|launch|start|show me|take me to|bring up|pull up|browse) (?:the )?" +
+            escapedName +
+            "(?: (?:website|site))?$",
+        );
+        if (normalizedCommand !== name && !explicitRequest.test(normalizedCommand)) {
+          continue;
+        }
+      }
+
+      const aliasPattern = new RegExp(
+        "(^|[^a-z0-9])" + name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "([^a-z0-9]|$)",
+        "i",
+      );
+      if (aliasPattern.test(lowerCommand)) return KNOWN_WEBSITES[canonicalName] || url;
+    }
   }
 
   for (const address of addresses) {

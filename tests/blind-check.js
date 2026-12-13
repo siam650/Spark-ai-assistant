@@ -27,7 +27,7 @@ const tests = [
   ["open ms paint", "open_app", app("paint")],
   ["open visual studio code", "open_app", app("code")],
   ["open google chrome", "open_app", app("chrome")],
-  ["I want to use spotify", "open_app", app("spotify")],
+  ["I want to use spotify", "open_website", site("open.spotify.com")],
   ["open steam", "none"],
 
   ["show me youtube", "open_website", site("youtube.com")],

@@ -50,6 +50,7 @@ const CODE_ROUTED_BENCHMARK_COMMANDS = [
   "open Chrome",
   "can you launch Notepad for me",
   "start VS Code",
+  "fire up Spotify",
   "please open Discord",
   "launch Microsoft Word",
   "run chrome",
@@ -89,10 +90,10 @@ test("routes deterministic website, volume, and multi-action cases from all 37 b
   });
 
   const results = await Promise.all(BENCHMARK_COMMANDS.map((command) => assistant.processCommand(command)));
-  assert.equal(modelCalls, 15);
+  assert.equal(modelCalls, 14);
   assert.equal(
     results.filter((result) => result.tool === "open_website").length,
-    9,
+    10,
   );
   assert.deepEqual(results[36], {
     tool: "none",
@@ -226,6 +227,61 @@ test("known site names use fixed destinations", () => {
     tool: "open_website",
     arguments: { url: "https://www.youtube.com/" },
   });
+});
+
+test("new known websites and spoken aliases route to fixed destinations", () => {
+  const cases = [
+    ["open codeforces", "https://codeforces.com/"],
+    ["open chatgpt", "https://chatgpt.com/"],
+    ["open drive", "https://drive.google.com/"],
+    ["open gmail", "https://mail.google.com/"],
+    ["open instagram", "https://www.instagram.com/"],
+    ["open facebook", "https://www.facebook.com/"],
+    ["open gemini", "https://gemini.google.com/"],
+    ["open spotify", "https://open.spotify.com/"],
+    ["open yt", "https://www.youtube.com/"],
+    ["open you tube", "https://www.youtube.com/"],
+    ["open google drive", "https://drive.google.com/"],
+    ["open google mail", "https://mail.google.com/"],
+    ["open code forces", "https://codeforces.com/"],
+    ["open chat gpt", "https://chatgpt.com/"],
+    ["open insta", "https://www.instagram.com/"],
+    ["open fb", "https://www.facebook.com/"],
+  ];
+
+  for (const [command, url] of cases) {
+    assert.deepEqual(
+      routeCommand(command),
+      { tool: "open_website", arguments: { url } },
+      command,
+    );
+  }
+});
+
+test("website name routing avoids questions and ambiguous mentions", () => {
+  for (const command of [
+    "what is github",
+    "how does chatgpt work",
+    "explain the difference between youtube and netflix",
+    "what is the difference between a hard drive and an SSD",
+    "open E drive",
+    "I like gemini signs",
+  ]) {
+    assert.equal(routeCommand(command), null, command);
+  }
+
+  for (const [command, url] of [
+    ["open drive", "https://drive.google.com/"],
+    ["drive", "https://drive.google.com/"],
+    ["open yt", "https://www.youtube.com/"],
+    ["open the gemini website", "https://gemini.google.com/"],
+  ]) {
+    assert.deepEqual(
+      routeCommand(command),
+      { tool: "open_website", arguments: { url } },
+      command,
+    );
+  }
 });
 
 test("routes Google Chrome to the app rather than the Google website", async () => {

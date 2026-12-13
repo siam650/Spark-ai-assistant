@@ -20,6 +20,25 @@ const KNOWN_WEBSITES = Object.freeze({
   wikipedia: "https://www.wikipedia.org/",
   netflix: "https://www.netflix.com/",
   stackoverflow: "https://stackoverflow.com/",
+  codeforces: "https://codeforces.com/",
+  chatgpt: "https://chatgpt.com/",
+  drive: "https://drive.google.com/",
+  gmail: "https://mail.google.com/",
+  instagram: "https://www.instagram.com/",
+  facebook: "https://www.facebook.com/",
+  gemini: "https://gemini.google.com/",
+  spotify: "https://open.spotify.com/",
+});
+
+const KNOWN_WEBSITE_ALIASES = Object.freeze({
+  yt: "youtube",
+  "you tube": "youtube",
+  "google drive": "drive",
+  "google mail": "gmail",
+  "code forces": "codeforces",
+  "chat gpt": "chatgpt",
+  insta: "instagram",
+  fb: "facebook",
 });
 
 const KNOWN_WEBSITE_DOMAINS = Object.freeze({
@@ -42,4 +61,10 @@ const TOOL_NAMES = Object.freeze([
   "none",
 ]);
 
-module.exports = { APP_NAMES, KNOWN_WEBSITES, KNOWN_WEBSITE_DOMAINS, TOOL_NAMES };
+module.exports = {
+  APP_NAMES,
+  KNOWN_WEBSITES,
+  KNOWN_WEBSITE_ALIASES,
+  KNOWN_WEBSITE_DOMAINS,
+  TOOL_NAMES,
+};
