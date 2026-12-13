@@ -25,45 +25,98 @@ function createTranscribeHandler({ rendererUrl, transcriber, commandService }) {
 
   return async function transcribeAndRun(event, audio) {
     if (!event || !event.senderFrame || event.senderFrame.url !== rendererUrl) {
-      return { ok: false, heard: "", message: REQUEST_REJECTED };
+      return {
+        ok: false,
+        heard: "",
+        message: REQUEST_REJECTED,
+        timings: { transcribeMs: 0, commandMs: 0 },
+      };
     }
 
     if ((!isArrayBuffer(audio) && !isByteArray(audio)) || audio.byteLength > MAX_AUDIO_BYTES) {
-      return { ok: false, heard: "", message: REQUEST_REJECTED };
+      return {
+        ok: false,
+        heard: "",
+        message: REQUEST_REJECTED,
+        timings: { transcribeMs: 0, commandMs: 0 },
+      };
     }
 
+    const audioBytes = isArrayBuffer(audio) ? new Uint8Array(audio) : audio;
     let result;
+    let transcribeMs = 0;
+    let transcribeFailed = false;
+    const transcribeStartedAt = performance.now();
     try {
-      const audioBytes = isArrayBuffer(audio) ? new Uint8Array(audio) : audio;
       result = await transcriber.transcribe(audioBytes);
     } catch {
-      return { ok: false, heard: "", message: SPEECH_FAILURE };
+      transcribeFailed = true;
+    } finally {
+      transcribeMs = Math.round(performance.now() - transcribeStartedAt);
+    }
+    if (transcribeFailed) {
+      return {
+        ok: false,
+        heard: "",
+        message: SPEECH_FAILURE,
+        timings: { transcribeMs, commandMs: 0 },
+      };
     }
 
     if (!result || result.ok !== true || typeof result.text !== "string") {
-      return { ok: false, heard: "", message: SPEECH_FAILURE };
+      return {
+        ok: false,
+        heard: "",
+        message: SPEECH_FAILURE,
+        timings: { transcribeMs, commandMs: 0 },
+      };
     }
     if (result.text.trim().length === 0) {
-      return { ok: true, heard: "", message: "I didn't catch that." };
+      return {
+        ok: true,
+        heard: "",
+        message: "I didn't catch that.",
+        timings: { transcribeMs, commandMs: 0 },
+      };
     }
 
+    let commandMs = 0;
+    let commandFailed = false;
+    let commandResult;
+    const commandStartedAt = performance.now();
     try {
-      const commandResult = await commandService.processCommand(result.text);
-      if (
-        !commandResult ||
-        typeof commandResult.ok !== "boolean" ||
-        typeof commandResult.message !== "string"
-      ) {
-        return { ok: false, heard: result.text, message: "The command could not be completed." };
-      }
-      return {
-        ok: commandResult.ok,
-        heard: result.text,
-        message: commandResult.message,
-      };
+      commandResult = await commandService.processCommand(result.text);
     } catch {
-      return { ok: false, heard: result.text, message: "The command could not be completed." };
+      commandFailed = true;
+    } finally {
+      commandMs = Math.round(performance.now() - commandStartedAt);
     }
+    if (commandFailed) {
+      return {
+        ok: false,
+        heard: result.text,
+        message: "The command could not be completed.",
+        timings: { transcribeMs, commandMs },
+      };
+    }
+    if (
+      !commandResult ||
+      typeof commandResult.ok !== "boolean" ||
+      typeof commandResult.message !== "string"
+    ) {
+      return {
+        ok: false,
+        heard: result.text,
+        message: "The command could not be completed.",
+        timings: { transcribeMs, commandMs },
+      };
+    }
+    return {
+      ok: commandResult.ok,
+      heard: result.text,
+      message: commandResult.message,
+      timings: { transcribeMs, commandMs },
+    };
   };
 }
 

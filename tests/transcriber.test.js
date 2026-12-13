@@ -190,6 +190,46 @@ test("returns blank text for blank markers and empty output", async (t) => {
   }
 });
 
+test("returns blank text for exact phantom transcription phrases only", async (t) => {
+  const blankPhrases = [
+    "thanks for watching",
+    "thank you for watching",
+    "please subscribe",
+    "subscribe to my channel",
+    "[inaudible]",
+    "[ inaudible ]",
+    "(inaudible)",
+    "[silence]",
+    "[ silence ]",
+    "[noise]",
+    "[music]",
+    "you",
+  ];
+
+  for (const phrase of blankPhrases) {
+    await t.test(phrase, async () => {
+      const { transcriber } = makeTranscriber({
+        spawnImpl: () => makeChild({ output: phrase }),
+      });
+      assert.deepEqual(await transcriber.transcribe(makeWav()), { ok: true, text: "" });
+    });
+  }
+
+  for (const output of [
+    "Thank you.",
+    "Thanks.",
+    "Open notepad.",
+    "The video ends with thanks for watching.",
+  ]) {
+    await t.test(output, async () => {
+      const { transcriber } = makeTranscriber({
+        spawnImpl: () => makeChild({ output }),
+      });
+      assert.deepEqual(await transcriber.transcribe(makeWav()), { ok: true, text: output });
+    });
+  }
+});
+
 test("ignores Whisper diagnostic lines and collapses transcript whitespace", async () => {
   const { transcriber } = makeTranscriber({
     spawnImpl: () =>

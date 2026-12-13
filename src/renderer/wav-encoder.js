@@ -12,6 +12,18 @@
   const MAX_SECONDS = 10;
   const MAX_SAMPLES = SAMPLE_RATE * MAX_SECONDS;
 
+  function calculateRms(samples) {
+    if (!(samples instanceof Float32Array) || samples.length === 0) {
+      throw new RangeError("Audio must contain at least one sample.");
+    }
+
+    let sumOfSquares = 0;
+    for (let index = 0; index < samples.length; index += 1) {
+      sumOfSquares += samples[index] * samples[index];
+    }
+    return Math.sqrt(sumOfSquares / samples.length);
+  }
+
   function encodePcmWav(samples) {
     if (!(samples instanceof Float32Array) || samples.length === 0 || samples.length > MAX_SAMPLES) {
       throw new RangeError("Audio must contain between 1 and 160000 samples.");
@@ -48,5 +60,5 @@
     return wav;
   }
 
-  return { encodePcmWav, MAX_SAMPLES, SAMPLE_RATE };
+  return { calculateRms, encodePcmWav, MAX_SAMPLES, SAMPLE_RATE };
 });

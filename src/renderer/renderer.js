@@ -5,6 +5,7 @@ const commandInput = document.getElementById("command-input");
 const sendButton = document.getElementById("send-button");
 const holdToTalkButton = document.getElementById("hold-to-talk");
 const resultArea = document.getElementById("result");
+const SILENCE_RMS_THRESHOLD = 0.01;
 
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -87,6 +88,13 @@ async function submitRecording(session) {
     }
 
     const samples = resampleToMono16k(audioBuffer);
+    const rms = window.SparkWavEncoder.calculateRms(samples);
+    console.log("Recording RMS: " + rms.toFixed(4));
+    if (rms < SILENCE_RMS_THRESHOLD) {
+      resultArea.textContent = "I didn't hear anything.";
+      return;
+    }
+
     const wav = window.SparkWavEncoder.encodePcmWav(samples);
     resultArea.textContent = "Thinking...";
     const result = await window.spark.transcribeAndRun(wav);
@@ -95,7 +103,15 @@ async function submitRecording(session) {
       result && typeof result.message === "string"
         ? result.message
         : "The command could not be completed.";
-    resultArea.textContent = "Heard: " + heard + "\n" + message;
+    const timings = result && result.timings ? result.timings : {};
+    const transcribeMs = Number.isFinite(timings.transcribeMs) ? timings.transcribeMs : 0;
+    const commandMs = Number.isFinite(timings.commandMs) ? timings.commandMs : 0;
+    const releaseToResultMs = performance.now() - session.releasedAt;
+    resultArea.textContent =
+      "Heard: " + heard + "\n" + message +
+      "\nTook " + (releaseToResultMs / 1000).toFixed(1) +
+      " s (speech recognition " + (transcribeMs / 1000).toFixed(1) +
+      " s, command " + (commandMs / 1000).toFixed(1) + " s)";
   } catch {
     resultArea.textContent = "Could not process the recording. Please try again.";
   } finally {
@@ -152,6 +168,7 @@ async function beginRecording() {
     session.maxDurationTimer = setTimeout(() => {
       isHolding = false;
       session.durationMs = 10000;
+      session.releasedAt = performance.now();
       resultArea.textContent = "Thinking...";
       stopRecording(session);
     }, 10000);
@@ -177,6 +194,7 @@ function releaseHold(event) {
   if (event && typeof event.preventDefault === "function") event.preventDefault();
   isHolding = false;
   if (recordingSession && recordingSession.recorder) {
+    recordingSession.releasedAt = performance.now();
     recordingSession.durationMs = Math.min(
       10000,
       performance.now() - recordingSession.startedAt,

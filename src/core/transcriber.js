@@ -16,6 +16,20 @@ const FAILURE_MESSAGE = "Speech recognition failed.";
 const BUSY_MESSAGE = "Spark is already listening.";
 const DEFAULT_TIMEOUT_MS = 20000;
 const MAX_STDOUT_BYTES = 16 * 1024;
+const PHANTOM_TRANSCRIPTS = Object.freeze([
+  "thanks for watching",
+  "thank you for watching",
+  "please subscribe",
+  "subscribe to my channel",
+  "[inaudible]",
+  "[ inaudible ]",
+  "(inaudible)",
+  "[silence]",
+  "[ silence ]",
+  "[noise]",
+  "[music]",
+  "you",
+]);
 
 function isValidWav(wavBytes) {
   if (!Buffer.isBuffer(wavBytes) && !(wavBytes instanceof Uint8Array)) return false;
@@ -79,6 +93,18 @@ function cleanTranscript(stdout) {
     return !trimmed.startsWith("read_audio_data") && !trimmed.startsWith("whisper_");
   });
   const text = lines.join(" ").replace(/\s+/g, " ").trim();
+  const normalizedText = text
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+$/u, "")
+    .trim();
+  if (
+    PHANTOM_TRANSCRIPTS.some(
+      (phrase) =>
+        phrase.toLowerCase().replace(/[^\p{L}\p{N}]+$/u, "").trim() === normalizedText,
+    )
+  ) {
+    return "";
+  }
   if (/^(?:\[BLANK_AUDIO\]|\(silence\)|\[MUSIC\]|\[Music\])$/i.test(text)) return "";
   return text.slice(0, 500);
 }

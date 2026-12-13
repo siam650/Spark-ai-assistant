@@ -2,7 +2,23 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { encodePcmWav, MAX_SAMPLES } = require("../src/renderer/wav-encoder");
+const { calculateRms, encodePcmWav, MAX_SAMPLES } = require("../src/renderer/wav-encoder");
+
+test("calculates RMS for silence, quiet noise, and speech-level samples", () => {
+  assert.equal(calculateRms(new Float32Array([0, 0, 0])), 0);
+
+  const quietRms = calculateRms(new Float32Array([0.001, -0.002]));
+  assert.ok(quietRms > 0);
+  assert.ok(quietRms < 0.01);
+
+  const speechRms = calculateRms(new Float32Array([0.1, -0.1]));
+  assert.ok(speechRms > 0.01);
+  assert.ok(Math.abs(speechRms - 0.1) < 0.000001);
+});
+
+test("rejects an empty sample array when calculating RMS", () => {
+  assert.throws(() => calculateRms(new Float32Array(0)), RangeError);
+});
 
 test("encodes mono 16 kHz 16-bit PCM WAV headers and samples", () => {
   const wav = encodePcmWav(new Float32Array([-1, -0.5, 0, 0.5, 1]));
