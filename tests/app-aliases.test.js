@@ -83,6 +83,39 @@ test("each app's plain name routes in code without a model call", async () => {
   }
 });
 
+test("spoken Visual Studio aliases route in code without a model call", async () => {
+  for (const command of [
+    "open Visual Studio Good",
+    "Open visual studio.",
+    "launch vs good",
+  ]) {
+    let modelCalls = 0;
+    const assistant = createAssistant({
+      ollamaClient: {
+        async ask() {
+          modelCalls++;
+          return '{"tool":"none","arguments":{}}';
+        },
+      },
+    });
+
+    assert.deepEqual(await assistant.processCommand(command), {
+      tool: "open_app",
+      arguments: { application: "code" },
+    }, command);
+    assert.equal(modelCalls, 0, command);
+  }
+});
+
+test("new Visual Studio aliases only match complete app commands", () => {
+  for (const command of [
+    "open visual studio good news",
+    "is visual studio open",
+  ]) {
+    assert.equal(routeCommand(command), null, command);
+  }
+});
+
 test("routes app aliases only when the whole normalized command matches", () => {
   for (const command of [
     "that's not bad",
