@@ -105,6 +105,15 @@ function cleanTranscript(stdout) {
   ) {
     return "";
   }
+  const soundDescription = text.match(
+    /^(?:\(([^()]*)\)|\[([^\[\]]*)\]|\*([^*]*)\*)[\p{P}\p{S}]*$/u,
+  );
+  if (
+    soundDescription &&
+    soundDescription.slice(1, 4).some((description) => description && description.trim().length > 0)
+  ) {
+    return "";
+  }
   if (/^(?:\[BLANK_AUDIO\]|\(silence\)|\[MUSIC\]|\[Music\])$/i.test(text)) return "";
   return text.slice(0, 500);
 }

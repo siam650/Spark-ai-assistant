@@ -230,6 +230,42 @@ test("returns blank text for exact phantom transcription phrases only", async (t
   }
 });
 
+test("returns blank text for full sound descriptions in matching brackets", async (t) => {
+  for (const output of [
+    "(upbeat music)",
+    "(clapping)",
+    "[applause]",
+    "[Music]",
+    "*laughs*",
+    "(Upbeat music).",
+  ]) {
+    await t.test(output, async () => {
+      const { transcriber } = makeTranscriber({
+        spawnImpl: () => makeChild({ output }),
+      });
+      assert.deepEqual(await transcriber.transcribe(makeWav()), { ok: true, text: "" });
+    });
+  }
+});
+
+test("preserves transcripts that contain or only partly match a sound description", async (t) => {
+  for (const output of [
+    "open notepad (laughs)",
+    "upbeat music)",
+    "(clapping",
+    "[applause",
+    "*laughs",
+    "Open Notepad.",
+  ]) {
+    await t.test(output, async () => {
+      const { transcriber } = makeTranscriber({
+        spawnImpl: () => makeChild({ output }),
+      });
+      assert.deepEqual(await transcriber.transcribe(makeWav()), { ok: true, text: output });
+    });
+  }
+});
+
 test("ignores Whisper diagnostic lines and collapses transcript whitespace", async () => {
   const { transcriber } = makeTranscriber({
     spawnImpl: () =>
