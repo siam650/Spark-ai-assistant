@@ -64,6 +64,7 @@ const TOOL_NAMES = Object.freeze([
   "open_app",
   "open_website",
   "open_folder",
+  "get_time",
   "set_volume",
   "volume_up",
   "volume_down",

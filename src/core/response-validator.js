@@ -65,6 +65,7 @@ function validateArguments(tool, args, userCommand) {
       break;
     case "volume_up":
     case "volume_down":
+    case "get_time":
     case "answer":
     case "none":
       if (!hasExactKeys(args, [])) {

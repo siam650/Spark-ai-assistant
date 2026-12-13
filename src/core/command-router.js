@@ -18,6 +18,28 @@ const VOLUME_DOWN_PATTERN =
 const AMBIGUOUS_WEBSITE_NAMES = new Set(["drive", "yt", "gemini"]);
 const WEBSITE_NAVIGATION_PATTERN =
   /\b(?:open|go\s+to|visit|launch|start|show\s+me|take\s+me\s+to|bring\s+up|pull\s+up|browse|check|fire\s+up|head\s+to|navigate\s+to)\b/;
+const TIME_REQUESTS = new Set([
+  "what time is it",
+  "what time is it now",
+  "whats the time",
+  "what is the time",
+  "what is the time now",
+  "tell me the time",
+  "whats the time now",
+  "current time",
+  "the time please",
+  "time",
+  "what is the date",
+  "whats the date",
+  "whats todays date",
+  "what is todays date",
+  "what date is it",
+  "what day is it",
+  "what day is it today",
+  "what is today",
+  "tell me the date",
+  "todays date",
+]);
 
 function noneResult(reason) {
   const result = { tool: "none", arguments: {} };
@@ -209,7 +231,7 @@ function findKnownWebsite(command) {
   return null;
 }
 
-function normalizeAppCommand(command) {
+function normalizeAppCommand(command, preserveTrailingPlease = false) {
   let normalized = command
     .toLowerCase()
     .replace(/[^\p{L}\p{N}\s]/gu, "")
@@ -219,7 +241,14 @@ function normalizeAppCommand(command) {
   while (/^(?:please|can you|could you|hey|umm|uh)\s+/.test(normalized)) {
     normalized = normalized.replace(/^(?:please|can you|could you|hey|umm|uh)\s+/, "");
   }
-  normalized = normalized.replace(/(?:\s+(?:please|for me))+$/, "").trim();
+  normalized = normalized
+    .replace(
+      preserveTrailingPlease
+        ? /(?:\s+for me)+$/
+        : /(?:\s+(?:please|for me))+$/,
+      "",
+    )
+    .trim();
   return normalized
     .split(" ")
     .filter((word, index, words) => index === 0 || word !== words[index - 1])
@@ -262,6 +291,15 @@ function routeFolder(command) {
   return { tool: "open_folder", arguments: { folder } };
 }
 
+function routeTimeRequest(command) {
+  const normalized = normalizeAppCommand(command);
+  const normalizedWithPlease = normalizeAppCommand(command, true);
+  if (TIME_REQUESTS.has(normalized) || TIME_REQUESTS.has(normalizedWithPlease)) {
+    return { tool: "get_time", arguments: {} };
+  }
+  return null;
+}
+
 function routeCommand(command) {
   if (typeof command !== "string" || command.trim().length === 0) {
     return noneResult();
@@ -293,6 +331,9 @@ function routeCommand(command) {
   const folder = routeFolder(text);
   if (folder) return folder;
 
+  const timeRequest = routeTimeRequest(text);
+  if (timeRequest) return timeRequest;
+
   const volumeLevel = routeVolumeLevel(text);
   if (volumeLevel) return volumeLevel;
   return routeVolumeChange(text);
@@ -302,5 +343,6 @@ module.exports = {
   containsMultipleActions,
   findKnownWebsite,
   hasWebsiteIntent,
+  normalizeAppCommand,
   routeCommand,
 };

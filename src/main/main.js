@@ -4,6 +4,7 @@ const path = require("path");
 const { pathToFileURL } = require("url");
 const { createAssistant } = require("../core/assistant");
 const { launchApp } = require("../core/app-launcher");
+const { createClock } = require("../core/clock");
 const { OllamaClient } = require("../core/ollama-client");
 const { createToolExecutor } = require("../core/tool-executor");
 const { createTranscriber } = require("../core/transcriber");
@@ -78,10 +79,12 @@ function createOpenFolderHandler() {
 function createService() {
   const ollamaClient = new OllamaClient();
   const assistant = createAssistant({ ollamaClient });
+  const clock = createClock();
   const execute = createToolExecutor({
     openApp: launchApp,
     openWebsite: createOpenWebsiteHandler(),
     openFolder: createOpenFolderHandler(),
+    getTime: (command) => clock.answer(command),
     setVolume: volumeAdapter.setVolume,
     volumeUp: volumeAdapter.volumeUp,
     volumeDown: volumeAdapter.volumeDown,

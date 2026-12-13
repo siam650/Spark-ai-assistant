@@ -67,6 +67,14 @@ function createToolExecutor(handlers) {
         return result(false, tool, "Answer command must be non-empty text of 500 characters or fewer.");
       }
 
+      if (tool === "get_time" && (
+        typeof userCommand !== "string" ||
+        userCommand.trim().length === 0 ||
+        userCommand.length > 500
+      )) {
+        return result(false, tool, "Time command must be non-empty text of 500 characters or fewer.");
+      }
+
       if (tool === "open_website") {
         const normalizedUrl = validated.arguments.url;
         const parsedUrl = parseHttpUrl(normalizedUrl);
@@ -93,6 +101,7 @@ function createToolExecutor(handlers) {
         open_app: "openApp",
         open_website: "openWebsite",
         open_folder: "openFolder",
+        get_time: "getTime",
         set_volume: "setVolume",
         volume_up: "volumeUp",
         volume_down: "volumeDown",
@@ -114,6 +123,9 @@ function createToolExecutor(handlers) {
           break;
         case "open_folder":
           handlerResult = await handler(validated.arguments.folder);
+          break;
+        case "get_time":
+          handlerResult = await handler(userCommand);
           break;
         case "set_volume":
           handlerResult = await handler(validated.arguments.level);
