@@ -8,6 +8,7 @@ const {
   LAUNCHABLE_APPS,
   launchApp,
 } = require("../src/core/app-launcher");
+const { APP_LOCATIONS, resolveAppPath } = require("../src/core/app-locations");
 const { createToolExecutor } = require("../src/core/tool-executor");
 const volumeAdapter = require("../src/core/volume-adapter");
 
@@ -231,9 +232,12 @@ test("answer handler receives the original validated command", async () => {
   );
 });
 
-test("unconfigured allowlisted apps return not configured without spawning", async () => {
+test("Spotify and Discord are unavailable without spawning", async () => {
   let spawnCalls = 0;
-  for (const application of ["chrome", "code", "spotify", "discord", "word"]) {
+  for (const [application, name] of [
+    ["spotify", "Spotify"],
+    ["discord", "Discord"],
+  ]) {
     assert.deepEqual(
       await launchApp(application, {
         spawnImpl() {
@@ -241,14 +245,89 @@ test("unconfigured allowlisted apps return not configured without spawning", asy
           throw new Error("must not spawn");
         },
       }),
-      { ok: false, message: "not configured yet" },
+      {
+        ok: false,
+        message: "I couldn't find " + name + " on this computer.",
+      },
     );
   }
   assert.equal(spawnCalls, 0);
 });
 
+test("app locations are frozen and resolution uses the first existing absolute candidate", () => {
+  const env = {
+    ProgramFiles: "C:\\Program Files",
+    "ProgramFiles(x86)": "C:\\Program Files (x86)",
+    LOCALAPPDATA: "C:\\Users\\Example\\AppData\\Local",
+  };
+  const checked = [];
+  const result = resolveAppPath("chrome", {
+    env,
+    fsImpl: {
+      existsSync(candidate) {
+        checked.push(candidate);
+        return checked.length === 2;
+      },
+    },
+  });
+
+  assert.equal(Object.isFrozen(APP_LOCATIONS), true);
+  for (const locations of Object.values(APP_LOCATIONS)) {
+    assert.equal(Object.isFrozen(locations), true);
+    for (const location of locations) {
+      assert.equal(Object.isFrozen(location), true);
+    }
+  }
+  assert.deepEqual(checked, [
+    "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+    "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
+  ]);
+  assert.equal(result, checked[1]);
+});
+
+test("app path resolution skips missing and relative environment values", () => {
+  const checked = [];
+  const result = resolveAppPath("chrome", {
+    env: {
+      ProgramFiles: "relative\\Program Files",
+      LOCALAPPDATA: "D:\\Users\\Example\\AppData\\Local",
+    },
+    fsImpl: {
+      existsSync(candidate) {
+        checked.push(candidate);
+        return true;
+      },
+    },
+  });
+
+  assert.deepEqual(checked, [
+    "D:\\Users\\Example\\AppData\\Local\\Google\\Chrome\\Application\\chrome.exe",
+  ]);
+  assert.equal(result, checked[0]);
+});
+
+test("unknown app names never become path components", () => {
+  let existsCalls = 0;
+  const fsImpl = {
+    existsSync() {
+      existsCalls++;
+      return true;
+    },
+  };
+
+  assert.equal(
+    resolveAppPath("chrome\\..\\user-input.exe", {
+      env: { ProgramFiles: "C:\\Program Files" },
+      fsImpl,
+    }),
+    null,
+  );
+  assert.equal(resolveAppPath("notepad", { env: {}, fsImpl }), null);
+  assert.equal(existsCalls, 0);
+});
+
 test("configured app launchers use fixed executables, safe options, and await spawn", async () => {
-  for (const application of LAUNCHABLE_APPS) {
+  for (const application of Object.keys(APP_EXECUTABLES)) {
     const child = new EventEmitter();
     child.unrefCalls = 0;
     child.unref = () => {
@@ -279,6 +358,69 @@ test("configured app launchers use fixed executables, safe options, and await sp
   }
 });
 
+test("Chrome, VS Code, and Word use resolved paths and fixed spawn arguments", async () => {
+  for (const application of ["chrome", "code", "word"]) {
+    const child = new EventEmitter();
+    child.unrefCalls = 0;
+    child.unref = () => {
+      child.unrefCalls++;
+    };
+    const resolvedPath = "C:\\Resolved\\" + application + ".exe";
+    let resolverArgument;
+    let spawnArguments;
+    const launched = launchApp(application, {
+      resolveAppPath(name) {
+        resolverArgument = name;
+        return resolvedPath;
+      },
+      spawnImpl(...args) {
+        spawnArguments = args;
+        process.nextTick(() => child.emit("spawn"));
+        return child;
+      },
+    });
+
+    assert.deepEqual(await launched, {
+      ok: true,
+      message: "Started " + application + ".",
+    });
+    assert.equal(resolverArgument, application);
+    assert.deepEqual(spawnArguments, [
+      resolvedPath,
+      [],
+      { shell: false, detached: true, stdio: "ignore" },
+    ]);
+    assert.equal(child.unrefCalls, 1);
+  }
+});
+
+test("dynamic apps report missing installations without spawning", async () => {
+  for (const [application, friendlyName] of [
+    ["chrome", "Chrome"],
+    ["code", "VS Code"],
+    ["word", "Word"],
+  ]) {
+    let spawnCalls = 0;
+    assert.deepEqual(
+      await launchApp(application, {
+        resolveAppPath(name) {
+          assert.equal(name, application);
+          return null;
+        },
+        spawnImpl() {
+          spawnCalls++;
+          throw new Error("must not spawn");
+        },
+      }),
+      {
+        ok: false,
+        message: "I couldn't find " + friendlyName + " on this computer.",
+      },
+    );
+    assert.equal(spawnCalls, 0);
+  }
+});
+
 test("spawn errors return a failure result without an unhandled exception", async () => {
   const child = new EventEmitter();
   child.unref = () => {
@@ -292,6 +434,22 @@ test("spawn errors return a failure result without an unhandled exception", asyn
   });
 
   assert.deepEqual(await launched, { ok: false, message: "Could not launch notepad." });
+});
+
+test("dynamic app spawn errors fail without unref", async () => {
+  const child = new EventEmitter();
+  child.unref = () => {
+    assert.fail("unref must not run after spawn error");
+  };
+  const launched = launchApp("chrome", {
+    resolveAppPath: () => "C:\\Resolved\\chrome.exe",
+    spawnImpl() {
+      process.nextTick(() => child.emit("error", new Error("private spawn details")));
+      return child;
+    },
+  });
+
+  assert.deepEqual(await launched, { ok: false, message: "Could not launch chrome." });
 });
 
 test("volume adapter reports unsupported actions without changing volume", async () => {
@@ -309,6 +467,14 @@ test("volume adapter reports unsupported actions without changing volume", async
   });
 });
 
-test("manual launcher allowlist contains only the four configured apps", () => {
-  assert.deepEqual(LAUNCHABLE_APPS, ["notepad", "calc", "explorer", "paint"]);
+test("manual launcher allowlist includes the built-in and located apps", () => {
+  assert.deepEqual(LAUNCHABLE_APPS, [
+    "notepad",
+    "calc",
+    "explorer",
+    "paint",
+    "chrome",
+    "code",
+    "word",
+  ]);
 });

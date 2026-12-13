@@ -2,6 +2,7 @@
 
 const { spawn } = require("node:child_process");
 const { APP_NAMES } = require("./tool-registry");
+const { resolveAppPath: defaultResolveAppPath } = require("./app-locations");
 
 const APP_EXECUTABLES = Object.freeze({
   notepad: "notepad.exe",
@@ -10,24 +11,58 @@ const APP_EXECUTABLES = Object.freeze({
   paint: "mspaint.exe",
 });
 
-const LAUNCHABLE_APPS = Object.freeze(Object.keys(APP_EXECUTABLES));
+const LAUNCHABLE_APPS = Object.freeze([
+  ...Object.keys(APP_EXECUTABLES),
+  "chrome",
+  "code",
+  "word",
+]);
+
+const FRIENDLY_NAMES = Object.freeze({
+  chrome: "Chrome",
+  code: "VS Code",
+  word: "Word",
+  spotify: "Spotify",
+  discord: "Discord",
+});
 
 function failure(message) {
   return { ok: false, message };
 }
 
-function launchApp(application, { spawnImpl = spawn } = {}) {
+function launchApp(
+  application,
+  {
+    spawnImpl = spawn,
+    resolveAppPath = defaultResolveAppPath,
+  } = {},
+) {
   if (!APP_NAMES.includes(application)) {
     return Promise.resolve(failure("application is not allowlisted"));
   }
-  if (!Object.prototype.hasOwnProperty.call(APP_EXECUTABLES, application)) {
+
+  let executable = APP_EXECUTABLES[application];
+  if (!executable && ["chrome", "code", "word"].includes(application)) {
+    if (typeof resolveAppPath !== "function") {
+      return Promise.resolve(failure("application launcher is not configured correctly"));
+    }
+    executable = resolveAppPath(application);
+    if (!executable) {
+      return Promise.resolve(
+        failure("I couldn't find " + FRIENDLY_NAMES[application] + " on this computer."),
+      );
+    }
+  } else if (application === "spotify" || application === "discord") {
+    return Promise.resolve(
+      failure("I couldn't find " + FRIENDLY_NAMES[application] + " on this computer."),
+    );
+  } else if (!executable) {
     return Promise.resolve(failure("not configured yet"));
   }
   if (typeof spawnImpl !== "function") {
     return Promise.resolve(failure("application launcher is not configured correctly"));
   }
 
-  const executable = APP_EXECUTABLES[application];
   return new Promise((resolve) => {
     let settled = false;
     const finish = (result) => {
