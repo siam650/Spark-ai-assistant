@@ -119,7 +119,7 @@ test("assistant decisions execute safely through the full pipeline", async () =>
   }
 
   assert.deepEqual(handlerCalls, cases.filter((entry) => entry.handler).map((entry) => entry.handler));
-  assert.deepEqual(modelCalls, ["open notepad"]);
+  assert.deepEqual(modelCalls, []);
 });
 
 test("answer decision uses the original question and returns generated text", async () => {

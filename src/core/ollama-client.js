@@ -2,6 +2,7 @@
 
 const DECISION_MODEL = "qwen3:1.7b";
 const ANSWER_MODEL = "qwen3:1.7b";
+const MODEL_KEEP_ALIVE = "30m";
 const OLLAMA_URL = "http://localhost:11434/api/chat";
 const REQUEST_TIMEOUT_MS = 15000;
 const ANSWER_TIMEOUT_MS = 60000;
@@ -79,6 +80,7 @@ class OllamaClient {
           signal: controller.signal,
           body: JSON.stringify({
             model: DECISION_MODEL,
+            keep_alive: MODEL_KEEP_ALIVE,
             stream: false,
             think: false,
             format: "json",
@@ -141,6 +143,7 @@ class OllamaClient {
           signal: controller.signal,
           body: JSON.stringify({
             model: ANSWER_MODEL,
+            keep_alive: MODEL_KEEP_ALIVE,
             stream: false,
             think: false,
             options: { temperature: 0.6, num_predict: 300 },
@@ -192,6 +195,7 @@ module.exports = {
   ANSWER_SYSTEM_PROMPT,
   ANSWER_TIMEOUT_MS,
   DECISION_MODEL,
+  MODEL_KEEP_ALIVE,
   OLLAMA_URL,
   REQUEST_TIMEOUT_MS,
   SYSTEM_PROMPT,

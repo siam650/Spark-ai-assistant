@@ -48,6 +48,7 @@ const BENCHMARK_COMMANDS = [
 
 const CODE_ROUTED_BENCHMARK_COMMANDS = [
   "open Chrome",
+  "can you launch Notepad for me",
   "start VS Code",
   "please open Discord",
   "launch Microsoft Word",
@@ -88,7 +89,7 @@ test("routes deterministic website, volume, and multi-action cases from all 37 b
   });
 
   const results = await Promise.all(BENCHMARK_COMMANDS.map((command) => assistant.processCommand(command)));
-  assert.equal(modelCalls, 16);
+  assert.equal(modelCalls, 15);
   assert.equal(
     results.filter((result) => result.tool === "open_website").length,
     9,

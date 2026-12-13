@@ -2,6 +2,7 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const { createAssistant } = require("../src/core/assistant");
 const { APP_ALIASES } = require("../src/core/app-aliases");
 const { routeCommand } = require("../src/core/command-router");
 const { validateToolCall } = require("../src/core/response-validator");
@@ -37,6 +38,26 @@ test("routes every application alias for varied casing, punctuation, and filler 
   }
 });
 
+test("each app's plain name routes in code without a model call", async () => {
+  for (const application of Object.keys(APP_ALIASES)) {
+    let modelCalls = 0;
+    const assistant = createAssistant({
+      ollamaClient: {
+        async ask() {
+          modelCalls += 1;
+          return '{"tool":"none","arguments":{}}';
+        },
+      },
+    });
+
+    assert.deepEqual(await assistant.processCommand("open " + application), {
+      tool: "open_app",
+      arguments: { application },
+    });
+    assert.equal(modelCalls, 0, application);
+  }
+});
+
 test("routes app aliases only when the whole normalized command matches", () => {
   for (const command of [
     "that's not bad",
@@ -44,6 +65,8 @@ test("routes app aliases only when the whole normalized command matches", () => 
     "open notepad and calculator",
     "open not bad news",
     "the app notepad is open",
+    "that is notepad",
+    "notepad is open",
   ]) {
     assert.equal(routeCommand(command), null, command);
   }

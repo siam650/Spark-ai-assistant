@@ -7,6 +7,7 @@ const {
   ANSWER_SYSTEM_PROMPT,
   ANSWER_TIMEOUT_MS,
   DECISION_MODEL,
+  MODEL_KEEP_ALIVE,
   OLLAMA_URL,
   REQUEST_TIMEOUT_MS,
   SYSTEM_PROMPT,
@@ -29,6 +30,7 @@ test("sends the benchmark request settings and returns model content", async () 
   assert.equal(result, '{"tool":"none","arguments":{}}');
   assert.equal(captured.url, OLLAMA_URL);
   assert.equal(captured.body.model, DECISION_MODEL);
+  assert.equal(captured.body.keep_alive, MODEL_KEEP_ALIVE);
   assert.equal(captured.body.stream, false);
   assert.equal(captured.body.think, false);
   assert.equal(captured.body.format, "json");
@@ -55,6 +57,7 @@ test("answer uses its separate model, prompt, and plain-text request settings", 
   assert.equal(await client.answer("Explain this."), "A short answer.");
   assert.equal(captured.url, OLLAMA_URL);
   assert.equal(captured.body.model, ANSWER_MODEL);
+  assert.equal(captured.body.keep_alive, MODEL_KEEP_ALIVE);
   assert.equal(captured.body.stream, false);
   assert.equal(captured.body.think, false);
   assert.equal(
