@@ -11,8 +11,70 @@ const {
   OLLAMA_URL,
   REQUEST_TIMEOUT_MS,
   SYSTEM_PROMPT,
+  WARM_UP_TIMEOUT_MS,
   OllamaClient,
 } = require("../src/core/ollama-client");
+
+test("warmUp sends the fixed tiny request and returns true on success", async () => {
+  let captured;
+  const client = new OllamaClient({
+    fetchImpl: async (url, options) => {
+      captured = { url, options, body: JSON.parse(options.body) };
+      return { ok: true };
+    },
+  });
+
+  assert.equal(await client.warmUp(), true);
+  assert.equal(captured.url, OLLAMA_URL);
+  assert.equal(captured.options.method, "POST");
+  assert.equal(captured.options.headers["Content-Type"], "application/json");
+  assert.deepEqual(captured.body, {
+    model: DECISION_MODEL,
+    keep_alive: MODEL_KEEP_ALIVE,
+    stream: false,
+    think: false,
+    options: { num_predict: 1 },
+    messages: [{ role: "user", content: "hi" }],
+  });
+  assert.equal(WARM_UP_TIMEOUT_MS, 30000);
+});
+
+test("warmUp resolves false on HTTP, network, and timeout errors", async (t) => {
+  await t.test("HTTP error", async () => {
+    const client = new OllamaClient({
+      fetchImpl: async () => ({ ok: false, status: 503 }),
+    });
+    assert.equal(await client.warmUp(), false);
+  });
+
+  await t.test("network error", async () => {
+    const client = new OllamaClient({
+      fetchImpl: async () => {
+        throw new Error("offline");
+      },
+    });
+    assert.equal(await client.warmUp(), false);
+  });
+
+  await t.test("timeout", async () => {
+    let aborted = false;
+    const client = new OllamaClient({
+      warmUpTimeoutMs: 5,
+      fetchImpl: (_url, { signal }) =>
+        new Promise(() => {
+          signal.addEventListener(
+            "abort",
+            () => {
+              aborted = true;
+            },
+            { once: true },
+          );
+        }),
+    });
+    assert.equal(await client.warmUp(), false);
+    assert.equal(aborted, true);
+  });
+});
 
 test("sends the benchmark request settings and returns model content", async () => {
   let captured;

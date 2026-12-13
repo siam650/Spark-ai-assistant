@@ -38,6 +38,26 @@ test("routes every application alias for varied casing, punctuation, and filler 
   }
 });
 
+test("collapses immediately repeated words only when matching app aliases", () => {
+  for (const [command, application] of [
+    ["open notepad notepad", "notepad"],
+    ["open the the calculator", "calc"],
+  ]) {
+    assert.deepEqual(routeCommand(command), {
+      tool: "open_app",
+      arguments: { application },
+    });
+  }
+
+  for (const command of [
+    "open notepad calculator",
+    "that is notepad notepad",
+    "is notepad open",
+  ]) {
+    assert.equal(routeCommand(command), null, command);
+  }
+});
+
 test("each app's plain name routes in code without a model call", async () => {
   for (const application of Object.keys(APP_ALIASES)) {
     let modelCalls = 0;

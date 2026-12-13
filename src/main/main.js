@@ -117,6 +117,7 @@ app.whenReady().then(() => {
   );
 
   createWindow();
+  void new OllamaClient().warmUp();
 
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) {

@@ -116,7 +116,11 @@ function normalizeAppCommand(command) {
   while (/^(?:please|can you|could you|hey|umm|uh)\s+/.test(normalized)) {
     normalized = normalized.replace(/^(?:please|can you|could you|hey|umm|uh)\s+/, "");
   }
-  return normalized.replace(/(?:\s+(?:please|for me))+$/, "").trim();
+  normalized = normalized.replace(/(?:\s+(?:please|for me))+$/, "").trim();
+  return normalized
+    .split(" ")
+    .filter((word, index, words) => index === 0 || word !== words[index - 1])
+    .join(" ");
 }
 
 function routeAppAlias(command) {

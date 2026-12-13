@@ -6,6 +6,7 @@ const MODEL_KEEP_ALIVE = "30m";
 const OLLAMA_URL = "http://localhost:11434/api/chat";
 const REQUEST_TIMEOUT_MS = 15000;
 const ANSWER_TIMEOUT_MS = 60000;
+const WARM_UP_TIMEOUT_MS = 30000;
 
 const SYSTEM_PROMPT = `You are a Windows assistant. Reply with ONLY a JSON object and nothing else, in this format: {"tool": "tool_name", "arguments": {}}.
 Available tools:
@@ -49,6 +50,7 @@ class OllamaClient {
     fetchImpl = globalThis.fetch,
     timeoutMs = REQUEST_TIMEOUT_MS,
     answerTimeoutMs = ANSWER_TIMEOUT_MS,
+    warmUpTimeoutMs = WARM_UP_TIMEOUT_MS,
   } = {}) {
     if (typeof fetchImpl !== "function") {
       throw new Error("A fetch implementation is required to contact Ollama.");
@@ -59,9 +61,50 @@ class OllamaClient {
     if (!Number.isFinite(answerTimeoutMs) || answerTimeoutMs <= 0) {
       throw new Error("Ollama answer timeout must be a positive number.");
     }
+    if (!Number.isFinite(warmUpTimeoutMs) || warmUpTimeoutMs <= 0) {
+      throw new Error("Ollama warm-up timeout must be a positive number.");
+    }
     this.fetchImpl = fetchImpl;
     this.timeoutMs = timeoutMs;
     this.answerTimeoutMs = answerTimeoutMs;
+    this.warmUpTimeoutMs = warmUpTimeoutMs;
+  }
+
+  async warmUp() {
+    let controller;
+    let timeout;
+    try {
+      controller = new AbortController();
+      const timeoutPromise = new Promise((resolve) => {
+        timeout = setTimeout(() => {
+          controller.abort();
+          resolve(false);
+        }, this.warmUpTimeoutMs);
+      });
+      const requestPromise = Promise.resolve()
+        .then(() =>
+          this.fetchImpl(OLLAMA_URL, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            signal: controller.signal,
+            body: JSON.stringify({
+              model: DECISION_MODEL,
+              keep_alive: MODEL_KEEP_ALIVE,
+              stream: false,
+              think: false,
+              options: { num_predict: 1 },
+              messages: [{ role: "user", content: "hi" }],
+            }),
+          }),
+        )
+        .then((response) => Boolean(response && response.ok))
+        .catch(() => false);
+      return await Promise.race([requestPromise, timeoutPromise]);
+    } catch {
+      return false;
+    } finally {
+      clearTimeout(timeout);
+    }
   }
 
   async ask(command) {
@@ -199,5 +242,6 @@ module.exports = {
   OLLAMA_URL,
   REQUEST_TIMEOUT_MS,
   SYSTEM_PROMPT,
+  WARM_UP_TIMEOUT_MS,
   OllamaClient,
 };
