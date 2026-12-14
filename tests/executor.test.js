@@ -10,7 +10,7 @@ const {
 } = require("../src/core/app-launcher");
 const { APP_LOCATIONS, resolveAppPath } = require("../src/core/app-locations");
 const { createToolExecutor } = require("../src/core/tool-executor");
-const volumeAdapter = require("../src/core/volume-adapter");
+const { createVolumeAdapter } = require("../src/core/volume-adapter");
 
 function toolCall(tool, args = {}) {
   return { tool, arguments: args };
@@ -452,19 +452,181 @@ test("dynamic app spawn errors fail without unref", async () => {
   assert.deepEqual(await launched, { ok: false, message: "Could not launch chrome." });
 });
 
-test("volume adapter reports unsupported actions without changing volume", async () => {
-  assert.deepEqual(await volumeAdapter.setVolume(35), {
-    ok: false,
-    message: "volume control not configured",
+test("volume adapter uses fixed PowerShell arguments for up, down, and set", async () => {
+  const calls = [];
+  const adapter = createVolumeAdapter({
+    scriptPath: "fixed-script.ps1",
+    powershellPath: "fixed-powershell.exe",
+    spawnImpl(executable, args, options) {
+      calls.push({ executable, args, options });
+      const child = new EventEmitter();
+      process.nextTick(() => child.emit("close", 0));
+      return child;
+    },
   });
-  assert.deepEqual(await volumeAdapter.volumeUp(), {
-    ok: false,
-    message: "volume control not configured",
+
+  assert.deepEqual(await adapter.volumeUp(), { ok: true, message: "Volume up." });
+  assert.deepEqual(await adapter.volumeDown(), { ok: true, message: "Volume down." });
+  assert.deepEqual(await adapter.setVolume(40), {
+    ok: true,
+    message: "Volume set to about 40 percent.",
   });
-  assert.deepEqual(await volumeAdapter.volumeDown(), {
-    ok: false,
-    message: "volume control not configured",
+  assert.deepEqual(
+    calls.map(({ executable, args, options }) => ({ executable, args, options })),
+    [
+      {
+        executable: "fixed-powershell.exe",
+        args: [
+          "-NoProfile",
+          "-NonInteractive",
+          "-ExecutionPolicy",
+          "Bypass",
+          "-File",
+          "fixed-script.ps1",
+          "-Down",
+          "0",
+          "-Up",
+          "5",
+        ],
+        options: { shell: false, windowsHide: true, stdio: "ignore" },
+      },
+      {
+        executable: "fixed-powershell.exe",
+        args: [
+          "-NoProfile",
+          "-NonInteractive",
+          "-ExecutionPolicy",
+          "Bypass",
+          "-File",
+          "fixed-script.ps1",
+          "-Down",
+          "5",
+          "-Up",
+          "0",
+        ],
+        options: { shell: false, windowsHide: true, stdio: "ignore" },
+      },
+      {
+        executable: "fixed-powershell.exe",
+        args: [
+          "-NoProfile",
+          "-NonInteractive",
+          "-ExecutionPolicy",
+          "Bypass",
+          "-File",
+          "fixed-script.ps1",
+          "-Down",
+          "50",
+          "-Up",
+          "20",
+        ],
+        options: { shell: false, windowsHide: true, stdio: "ignore" },
+      },
+    ],
+  );
+});
+
+test("volume adapter computes set-volume key counts at the endpoints and midpoint", async () => {
+  const calls = [];
+  const adapter = createVolumeAdapter({
+    spawnImpl(executable, args) {
+      calls.push(args);
+      const child = new EventEmitter();
+      process.nextTick(() => child.emit("close", 0));
+      return child;
+    },
   });
+
+  for (const [level, up] of [[0, 0], [1, 1], [40, 20], [100, 50]]) {
+    assert.equal((await adapter.setVolume(level)).ok, true);
+    assert.deepEqual(calls.at(-1).slice(-4), ["-Down", "50", "-Up", String(up)]);
+  }
+});
+
+test("volume adapter rejects invalid levels without spawning or passing user text", async () => {
+  let spawnCount = 0;
+  const adapter = createVolumeAdapter({
+    spawnImpl() {
+      spawnCount++;
+      assert.fail("invalid levels must not spawn");
+    },
+  });
+
+  for (const level of [-1, 101, 40.5, "40", NaN, "40; Invoke-Expression('bad')"]) {
+    assert.deepEqual(await adapter.setVolume(level), {
+      ok: false,
+      message: "Volume must be between 0 and 100.",
+    });
+  }
+  assert.equal(spawnCount, 0);
+});
+
+test("volume adapter returns a generic failure for non-zero exits and spawn errors", async () => {
+  const failedExit = createVolumeAdapter({
+    spawnImpl() {
+      const child = new EventEmitter();
+      process.nextTick(() => child.emit("close", 1));
+      return child;
+    },
+  });
+  assert.deepEqual(await failedExit.volumeUp(), {
+    ok: false,
+    message: "I couldn't change the volume.",
+  });
+
+  const spawnError = createVolumeAdapter({
+    spawnImpl() {
+      const child = new EventEmitter();
+      process.nextTick(() => child.emit("error", new Error("private user text")));
+      return child;
+    },
+  });
+  assert.deepEqual(await spawnError.volumeDown(), {
+    ok: false,
+    message: "I couldn't change the volume.",
+  });
+});
+
+test("volume adapter kills timed-out work and rejects concurrent operations as busy", async () => {
+  let child;
+  const adapter = createVolumeAdapter({
+    timeoutMs: 10,
+    spawnImpl() {
+      child = new EventEmitter();
+      child.killed = false;
+      child.kill = () => {
+        child.killed = true;
+      };
+      return child;
+    },
+  });
+
+  const pending = adapter.volumeUp();
+  assert.deepEqual(await adapter.volumeDown(), {
+    ok: false,
+    message: "Still changing the volume.",
+  });
+  assert.deepEqual(await pending, {
+    ok: false,
+    message: "I couldn't change the volume.",
+  });
+  assert.equal(child.killed, true);
+});
+
+test("volume PowerShell script validates key counts and avoids dynamic execution", () => {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const script = fs.readFileSync(
+    path.join(__dirname, "../scripts/volume-keys.ps1"),
+    "utf8",
+  );
+
+  assert.match(script, /\[ValidateRange\(0,50\)\]\[int\]\$Down/);
+  assert.match(script, /\[ValidateRange\(0,50\)\]\[int\]\$Up/);
+  assert.doesNotMatch(
+    script,
+    /\b(?:Invoke-Expression|iex|Start-Process|DownloadString|WebClient)\b/i,
+  );
 });
 
 test("manual launcher allowlist includes the built-in and located apps", () => {
