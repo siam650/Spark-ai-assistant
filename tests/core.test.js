@@ -30,10 +30,10 @@ const BENCHMARK_COMMANDS = [
   "visit stackoverflow.com",
   "set the volume to 40 percent",
   "volume 75",
+  "make the volume 20",
   "set volume to zero",
   "turn the volume up to maximum",
   "set the volume to half",
-  "make the volume 20",
   "make it louder",
   "open it",
   "send an email to my teacher",
@@ -65,6 +65,9 @@ const CODE_ROUTED_BENCHMARK_COMMANDS = [
   "open google",
   "pull up netflix in the browser",
   "visit stackoverflow.com",
+  "set the volume to 40 percent",
+  "volume 75",
+  "make the volume 20",
   "set volume to zero",
   "turn the volume up to maximum",
   "set the volume to half",
@@ -73,6 +76,7 @@ const CODE_ROUTED_BENCHMARK_COMMANDS = [
   "launch chrome",
   "visit google.com",
   "increase my volume",
+  "set volume to 65",
   "open calculator and then visit youtube.com",
 ];
 
@@ -94,7 +98,7 @@ test("routes deterministic website, volume, and multi-action cases from all 37 b
   });
 
   const results = await Promise.all(BENCHMARK_COMMANDS.map((command) => assistant.processCommand(command)));
-  assert.equal(modelCalls, 14);
+  assert.equal(modelCalls, 10);
   assert.equal(
     results.filter((result) => result.tool === "open_website").length,
     10,
@@ -161,12 +165,73 @@ test("volume level rule leaves up phrases and numbers for existing handling", ()
     tool: "volume_up",
     arguments: {},
   });
-  assert.equal(routeCommand("set volume to 65"), null);
-  assert.equal(routeCommand("set the volume to 65 percent"), null);
+  assert.deepEqual(routeCommand("set volume to 65"), {
+    tool: "set_volume",
+    arguments: { level: 65 },
+  });
+  assert.deepEqual(routeCommand("set the volume to 65 percent"), {
+    tool: "set_volume",
+    arguments: { level: 65 },
+  });
   assert.deepEqual(routeCommand("louder"), {
     tool: "volume_up",
     arguments: {},
   });
+});
+
+test("routes whole-command numeric volume forms with normalized punctuation", () => {
+  const cases = [
+    ["SET, THE VOLUME TO 42 PERCENT!", 42],
+    ["mAkE MY vOlUmE 7.", 7],
+    ["Change volume to 3 percent?", 3],
+    ["VOLUME, 88 PERCENT!!!", 88],
+    ["Turn the volume to 99 percent.", 99],
+    ["SET VOLUME TO 0", 0],
+    ["make the volume 100%", 100],
+  ];
+
+  for (const [command, level] of cases) {
+    assert.deepEqual(
+      routeCommand(command),
+      { tool: "set_volume", arguments: { level } },
+      command,
+    );
+  }
+});
+
+test("rejects malformed, out-of-range, and extra-word numeric volume commands", () => {
+  for (const command of [
+    "set volume to 101",
+    "set volume to 40.5",
+    "set volume to -5",
+    "set volume to 40 minutes",
+    "set the volume to forty",
+  ]) {
+    assert.equal(routeCommand(command), null, command);
+  }
+  assert.deepEqual(routeCommand("set the volume to 40 and open notepad"), {
+    tool: "none",
+    arguments: {},
+    reason: "multiple_actions",
+  });
+});
+
+test("assistant routes numeric volume commands without calling the model", async () => {
+  let modelCalls = 0;
+  const assistant = createAssistant({
+    ollamaClient: {
+      async ask() {
+        modelCalls++;
+        return '{"tool":"none","arguments":{}}';
+      },
+    },
+  });
+
+  assert.deepEqual(await assistant.processCommand("set the volume to 40"), {
+    tool: "set_volume",
+    arguments: { level: 40 },
+  });
+  assert.equal(modelCalls, 0);
 });
 
 test("mixed volume level and second-action commands return none", () => {

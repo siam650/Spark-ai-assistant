@@ -102,6 +102,20 @@ function routeVolumeLevel(command) {
   return { tool: "set_volume", arguments: { level } };
 }
 
+function routeNumericVolumeLevel(command) {
+  if (/[-+−]\s*\d|\d[^\p{L}\p{N}\s]\d/u.test(command)) return null;
+
+  const normalized = normalizeAppCommand(command);
+  const match = normalized.match(
+    /^(?:(?:set|make|change) (?:(?:the|my) )?volume(?: to)? |volume |turn the volume to )(\d+)(?: percent)?$/,
+  );
+  if (!match) return null;
+
+  const level = Number(match[1]);
+  if (level > 100) return null;
+  return { tool: "set_volume", arguments: { level } };
+}
+
 function normalizeWebsiteCommand(command) {
   return command
     .toLowerCase()
@@ -333,6 +347,9 @@ function routeCommand(command) {
 
   const timeRequest = routeTimeRequest(text);
   if (timeRequest) return timeRequest;
+
+  const numericVolumeLevel = routeNumericVolumeLevel(text);
+  if (numericVolumeLevel) return numericVolumeLevel;
 
   const volumeLevel = routeVolumeLevel(text);
   if (volumeLevel) return volumeLevel;
