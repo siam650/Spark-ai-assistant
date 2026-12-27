@@ -24,6 +24,7 @@ function createHandsFreeSession({
   onResult,
   onError,
   wakeThreshold = WAKE_THRESHOLD,
+  waitBeforeListening,
 }) {
   if (!wakeDetector || typeof wakeDetector.push !== "function" || typeof wakeDetector.reset !== "function") {
     throw new TypeError("wakeDetector must provide push() and reset() methods.");
@@ -48,6 +49,9 @@ function createHandsFreeSession({
   }
   if (typeof onError !== "function") {
     throw new TypeError("onError must be a function.");
+  }
+  if (waitBeforeListening !== undefined && typeof waitBeforeListening !== "function") {
+    throw new TypeError("waitBeforeListening must be a function.");
   }
   if (!Number.isFinite(wakeThreshold)) {
     throw new TypeError("wakeThreshold must be a finite number.");
@@ -198,6 +202,14 @@ function createHandsFreeSession({
 
     notifyResult({ result, reason });
     clearBuffers();
+
+    if (waitBeforeListening) {
+      try {
+        await waitBeforeListening();
+      } catch {
+        // A speech-wait failure must not stop hands-free recovery.
+      }
+    }
 
     await resetDetectors();
     if (

@@ -14,6 +14,7 @@ function createHandsFreeService({
   encodeWav,
   sendState,
   logError = () => {},
+  waitBeforeListening,
 }) {
   if (typeof loadRunners !== "function") {
     throw new TypeError("loadRunners must be a function.");
@@ -29,6 +30,9 @@ function createHandsFreeService({
   }
   if (typeof logError !== "function") {
     throw new TypeError("logError must be a function.");
+  }
+  if (waitBeforeListening !== undefined && typeof waitBeforeListening !== "function") {
+    throw new TypeError("waitBeforeListening must be a function.");
   }
 
   let runners = null;
@@ -78,6 +82,7 @@ function createHandsFreeService({
       tracker: createEndOfSpeechTracker(),
       encodeWav,
       runAudio,
+      waitBeforeListening,
       onState: (state) => safeSendState({ state }),
       onResult: ({ result, reason }) => {
         const rawTimings =

@@ -441,3 +441,160 @@ test("rejects non-Float32Array audio and invalid constructor collaborators", asy
     /onResult must be a function/,
   );
 });
+
+function makeWaitHarness({ waitBeforeListening, onResult } = {}) {
+  const calls = {
+    wakeChunks: [],
+    results: [],
+    events: [],
+    resets: { wake: 0, speech: 0, tracker: 0 },
+    resetsAtWait: null,
+  };
+  const wakeDetector = {
+    async push(chunk) {
+      calls.wakeChunks.push(new Float32Array(chunk));
+      return WAKE_THRESHOLD;
+    },
+    async reset() {
+      calls.resets.wake += 1;
+    },
+  };
+  const speechDetector = {
+    async push(frame) {
+      return [frame[0] === 1000 ? 0.9 : 0.1];
+    },
+    async reset() {
+      calls.resets.speech += 1;
+    },
+  };
+  const tracker = createEndOfSpeechTracker();
+  const resetTracker = tracker.reset.bind(tracker);
+  tracker.reset = () => {
+    calls.resets.tracker += 1;
+    resetTracker();
+  };
+  const session = createHandsFreeSession({
+    wakeDetector,
+    speechDetector,
+    tracker,
+    encodeWav: () => new Uint8Array([10, 20]).buffer,
+    runAudio: async () => ({
+      ok: true,
+      heard: "hello",
+      message: "done",
+      timings: {},
+    }),
+    onState() {},
+    onResult(value) {
+      calls.results.push(value);
+      calls.events.push("result");
+      if (onResult) {
+        onResult(value);
+      }
+    },
+    onError() {},
+    waitBeforeListening: waitBeforeListening
+      ? () => {
+          calls.events.push("wait");
+          calls.resetsAtWait = { ...calls.resets };
+          return waitBeforeListening();
+        }
+      : undefined,
+  });
+  return { session, calls };
+}
+
+test("waits after reporting a result and before resetting detectors or listening", async () => {
+  const started = deferred();
+  const release = deferred();
+  const { session, calls } = makeWaitHarness({
+    waitBeforeListening: () => {
+      started.resolve();
+      return release.promise;
+    },
+  });
+  await session.start();
+
+  const processing = session.pushAudio(makeSessionAudio());
+  await started.promise;
+  assert.deepEqual(calls.events, ["result", "wait"]);
+  assert.equal(session.getState(), "processing");
+  assert.deepEqual(calls.results.map(({ reason }) => reason), ["end-of-speech"]);
+
+  const wakeCount = calls.wakeChunks.length;
+  await session.pushAudio(new Float32Array(CHUNK));
+  assert.equal(calls.wakeChunks.length, wakeCount);
+  assert.equal(session.getState(), "processing");
+
+  release.resolve();
+  await processing;
+  assert.equal(session.getState(), "listening");
+  assert.ok(calls.resets.wake > calls.resetsAtWait.wake);
+  assert.ok(calls.resets.speech > calls.resetsAtWait.speech);
+  assert.ok(calls.resets.tracker > calls.resetsAtWait.tracker);
+});
+
+test("a throwing or rejecting wait hook still returns the session to listening", async () => {
+  for (const waitBeforeListening of [
+    () => {
+      throw new Error("sync wait failure");
+    },
+    async () => {
+      throw new Error("async wait failure");
+    },
+  ]) {
+    const { session, calls } = makeWaitHarness({ waitBeforeListening });
+    await session.start();
+    await session.pushAudio(makeSessionAudio());
+    assert.equal(session.getState(), "listening");
+    assert.equal(calls.results.length, 1);
+  }
+});
+
+test("stop during the wait leaves the session off and does not repeat the result", async () => {
+  const started = deferred();
+  const release = deferred();
+  const { session, calls } = makeWaitHarness({
+    waitBeforeListening: () => {
+      started.resolve();
+      return release.promise;
+    },
+  });
+  await session.start();
+
+  const processing = session.pushAudio(makeSessionAudio());
+  await started.promise;
+  await session.stop();
+  assert.equal(session.getState(), "off");
+
+  release.resolve();
+  await processing;
+  assert.equal(session.getState(), "off");
+  assert.equal(calls.results.length, 1);
+});
+
+test("without a wait hook, processing returns to listening as before", async () => {
+  const { session, calls } = makeHarness({ wakeScores: [WAKE_THRESHOLD] });
+  await session.start();
+  await session.pushAudio(makeSessionAudio());
+  assert.equal(session.getState(), "listening");
+  assert.equal(calls.results.length, 1);
+});
+
+test("rejects a non-function waitBeforeListening option", () => {
+  const valid = makeHarness();
+  const base = {
+    wakeDetector: valid.wakeDetector,
+    speechDetector: valid.speechDetector,
+    tracker: valid.tracker,
+    encodeWav: () => new ArrayBuffer(0),
+    runAudio: async () => ({}),
+    onState() {},
+    onResult() {},
+    onError() {},
+  };
+  assert.throws(
+    () => createHandsFreeSession({ ...base, waitBeforeListening: true }),
+    /waitBeforeListening must be a function/,
+  );
+});

@@ -203,6 +203,31 @@ app.whenReady().then(() => {
     }),
     runAudio: runAudioWithSpeech,
     encodeWav: (samples) => wavEncoder.encodePcmWav(samples),
+    waitBeforeListening: () => {
+      let completed = false;
+      let idleTimer;
+      let timeoutTimer;
+      return new Promise((resolve) => {
+        const finish = () => {
+          if (completed) {
+            return;
+          }
+          completed = true;
+          clearTimeout(idleTimer);
+          clearTimeout(timeoutTimer);
+          resolve();
+        };
+        timeoutTimer = setTimeout(finish, 20000);
+        speaker.whenIdle().then(
+          () => {
+            if (!completed) {
+              idleTimer = setTimeout(finish, 400);
+            }
+          },
+          finish,
+        );
+      });
+    },
     sendState: (payload) => {
       if (
         mainWindow &&

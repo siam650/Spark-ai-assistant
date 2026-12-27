@@ -273,3 +273,51 @@ test("dispose is safe before and after loading", async () => {
   assert.equal(after.service.getState(), "off");
   assert.deepEqual(after.runners.disposals, { wake: 1, speech: 1 });
 });
+
+test("passes waitBeforeListening through and validates its type", async () => {
+  const serviceOptions = {
+    loadRunners: async () => makeRunners({ wakeScore: 0.9 }).runners,
+    runAudio: async () => ({ ok: true, heard: "hello", message: "done", timings: {} }),
+    encodeWav: () => new ArrayBuffer(44),
+    sendState() {},
+  };
+  assert.throws(
+    () => createHandsFreeService({ ...serviceOptions, waitBeforeListening: true }),
+    /waitBeforeListening must be a function/,
+  );
+
+  let signalWaitStarted;
+  const started = new Promise((resolve) => {
+    signalWaitStarted = resolve;
+  });
+  let releaseWait;
+  const waitForSpeech = new Promise((resolve) => {
+    releaseWait = resolve;
+  });
+  let waitCalls = 0;
+  const service = createHandsFreeService({
+    ...serviceOptions,
+    waitBeforeListening: () => {
+      waitCalls += 1;
+      signalWaitStarted();
+      return waitForSpeech;
+    },
+  });
+  await service.setEnabled(true);
+  for (let index = 0; index < 6; index += 1) {
+    await service.handleAudio(pcmBytes(new Int16Array(1280)));
+  }
+  await service.handleAudio(pcmBytes(new Int16Array(1600)));
+
+  const recording = new Int16Array(28 * 480);
+  recording[0] = 1000;
+  const processing = service.handleAudio(pcmBytes(recording));
+  await started;
+  assert.equal(service.getState(), "processing");
+  assert.equal(waitCalls, 1);
+
+  releaseWait();
+  await processing;
+  assert.equal(service.getState(), "listening");
+  await service.dispose();
+});
