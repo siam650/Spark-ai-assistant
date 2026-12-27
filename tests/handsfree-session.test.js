@@ -1,0 +1,442 @@
+"use strict";
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { CHUNK } = require("../src/core/wakeword-detector");
+const { FRAME } = require("../src/core/speech-detector");
+const { createEndOfSpeechTracker } = require("../src/core/end-of-speech");
+const {
+  WAKE_THRESHOLD,
+  SKIP_AFTER_WAKE_SAMPLES,
+  MAX_BACKLOG_SAMPLES,
+  createHandsFreeSession,
+} = require("../src/core/handsfree-session");
+
+function deferred() {
+  let resolve;
+  const promise = new Promise((complete) => {
+    resolve = complete;
+  });
+  return { promise, resolve };
+}
+
+function makeHarness({
+  wakeScores = [0],
+  trackerOptions,
+  runAudio = async () => ({
+    ok: true,
+    heard: "hello",
+    message: "done",
+    timings: { transcribeMs: 1, commandMs: 2 },
+  }),
+  encodeWav,
+  wakePush,
+  speechPush,
+  onState,
+  onResult,
+  onError,
+} = {}) {
+  const calls = {
+    wakeChunks: [],
+    speechFrames: [],
+    runAudio: [],
+    encoded: [],
+    results: [],
+    errors: [],
+    states: [],
+    resets: { wake: 0, speech: 0, tracker: 0 },
+  };
+  let scoreIndex = 0;
+  const wakeDetector = {
+    async push(chunk) {
+      calls.wakeChunks.push(new Float32Array(chunk));
+      if (wakePush) {
+        return wakePush(chunk, calls);
+      }
+      const score = wakeScores[Math.min(scoreIndex, wakeScores.length - 1)] ?? 0;
+      scoreIndex += 1;
+      return score;
+    },
+    async reset() {
+      calls.resets.wake += 1;
+    },
+  };
+  const speechDetector = {
+    async push(frame) {
+      calls.speechFrames.push(new Float32Array(frame));
+      if (speechPush) {
+        return speechPush(frame, calls);
+      }
+      return [frame[0] === 1000 ? 0.9 : 0.1];
+    },
+    async reset() {
+      calls.resets.speech += 1;
+    },
+  };
+  const tracker = createEndOfSpeechTracker(trackerOptions);
+  const trackerReset = tracker.reset.bind(tracker);
+  tracker.reset = () => {
+    calls.resets.tracker += 1;
+    trackerReset();
+  };
+  const session = createHandsFreeSession({
+    wakeDetector,
+    speechDetector,
+    tracker,
+    encodeWav: (samples) => {
+      calls.encoded.push(new Float32Array(samples));
+      return encodeWav ? encodeWav(samples) : new Uint8Array([10, 20]).buffer;
+    },
+    runAudio: async (audio) => {
+      calls.runAudio.push(new Uint8Array(audio));
+      return runAudio(audio);
+    },
+    onState: (state) => {
+      calls.states.push(state);
+      if (onState) {
+        onState(state);
+      }
+    },
+    onResult: (result) => {
+      calls.results.push(result);
+      if (onResult) {
+        onResult(result);
+      }
+    },
+    onError: (error) => {
+      calls.errors.push(error);
+      if (onError) {
+        onError(error);
+      }
+    },
+  });
+
+  return { session, calls, wakeDetector, speechDetector, tracker };
+}
+
+function makeRecording() {
+  const frameCount = Math.round(0.8 / 0.03);
+  const samples = new Float32Array((frameCount + 1) * FRAME);
+  samples[0] = 1000;
+  return samples;
+}
+
+function makeSessionAudio(recording = makeRecording()) {
+  const audio = new Float32Array(CHUNK + SKIP_AFTER_WAKE_SAMPLES + recording.length);
+  audio.set(recording, CHUNK + SKIP_AFTER_WAKE_SAMPLES);
+  return audio;
+}
+
+async function sendInChunks(session, samples, chunkSize = CHUNK) {
+  for (let start = 0; start < samples.length; start += chunkSize) {
+    await session.pushAudio(samples.subarray(start, start + chunkSize));
+  }
+}
+
+test("starts off, ignores audio while off, then starts listening", async () => {
+  const { session, calls } = makeHarness();
+  assert.equal(session.getState(), "off");
+  await session.pushAudio(new Float32Array(CHUNK));
+  assert.equal(calls.wakeChunks.length, 0);
+
+  await session.start();
+  assert.equal(session.getState(), "listening");
+  assert.deepEqual(calls.states, ["listening"]);
+});
+
+test("wake threshold is inclusive and a score just below it does not trigger", async () => {
+  const below = makeHarness({ wakeScores: [WAKE_THRESHOLD - 0.001] });
+  await below.session.start();
+  await below.session.pushAudio(new Float32Array(CHUNK));
+  assert.equal(below.session.getState(), "listening");
+  assert.deepEqual(below.calls.states, ["listening"]);
+
+  const exact = makeHarness({ wakeScores: [WAKE_THRESHOLD] });
+  await exact.session.start();
+  await exact.session.pushAudio(new Float32Array(CHUNK));
+  assert.equal(exact.session.getState(), "recording");
+  assert.deepEqual(exact.calls.states, ["listening", "recording"]);
+});
+
+test("one wake emits one recording state event and skips 4800 samples across pushes", async () => {
+  const { session, calls } = makeHarness({ wakeScores: [WAKE_THRESHOLD, 1] });
+  await session.start();
+
+  await session.pushAudio(new Float32Array(CHUNK));
+  for (let index = 0; index < 4; index += 1) {
+    const skipped = new Float32Array(1200).fill(1000);
+    await session.pushAudio(skipped);
+  }
+
+  assert.equal(session.getState(), "recording");
+  assert.deepEqual(calls.states, ["listening", "recording"]);
+  assert.equal(calls.wakeChunks.length, 1);
+  assert.equal(calls.speechFrames.length, 0);
+});
+
+test("odd push sizes and one large push record the same audio", async () => {
+  const large = makeHarness({ wakeScores: [WAKE_THRESHOLD] });
+  await large.session.start();
+  await large.session.pushAudio(makeSessionAudio());
+
+  const odd = makeHarness({ wakeScores: [WAKE_THRESHOLD] });
+  await odd.session.start();
+  const audio = makeSessionAudio();
+  for (const size of [100, 777, 1500]) {
+    await odd.session.pushAudio(audio.subarray(0, size));
+  }
+  await odd.session.pushAudio(audio.subarray(2377));
+
+  assert.equal(large.calls.encoded.length, 1);
+  assert.equal(odd.calls.encoded.length, 1);
+  assert.equal(large.calls.encoded[0].length, odd.calls.encoded[0].length);
+  assert.deepEqual(large.calls.encoded[0], odd.calls.encoded[0]);
+});
+
+test("end-of-speech encodes scaled samples, runs audio, reports result, resets and listens", async () => {
+  const result = { ok: true, heard: "hello", message: "ok", timings: {} };
+  const { session, calls } = makeHarness({
+    wakeScores: [WAKE_THRESHOLD],
+    runAudio: async () => result,
+  });
+  await session.start();
+  const initialResets = { ...calls.resets };
+
+  await session.pushAudio(makeSessionAudio());
+
+  assert.equal(calls.runAudio.length, 1);
+  assert.ok(calls.runAudio[0] instanceof Uint8Array);
+  assert.equal(calls.encoded[0][0], 1000 / 32768);
+  assert.deepEqual(calls.results, [{ result, reason: "end-of-speech" }]);
+  assert.equal(session.getState(), "listening");
+  assert.ok(calls.resets.wake > initialResets.wake);
+  assert.ok(calls.resets.speech > initialResets.speech);
+  assert.ok(calls.resets.tracker > initialResets.tracker);
+});
+
+test("maximum length also processes the recording", async () => {
+  const { session, calls } = makeHarness({ wakeScores: [WAKE_THRESHOLD] });
+  await session.start();
+
+  const recording = new Float32Array(Math.round(10 / 0.03) * FRAME);
+  for (let offset = 0; offset < recording.length; offset += FRAME) {
+    recording[offset] = 1000;
+  }
+  await sendInChunks(session, makeSessionAudio(recording));
+
+  assert.equal(calls.runAudio.length, 1);
+  assert.deepEqual(calls.results.map(({ reason }) => reason), ["max-length"]);
+});
+
+test("no-speech resets to listening without running audio or reporting a result", async () => {
+  const { session, calls } = makeHarness({ wakeScores: [WAKE_THRESHOLD] });
+  await session.start();
+  const resetsBefore = { ...calls.resets };
+
+  const silence = new Float32Array(Math.round(4 / 0.03) * FRAME);
+  await sendInChunks(session, makeSessionAudio(silence));
+
+  assert.equal(calls.runAudio.length, 0);
+  assert.equal(calls.results.length, 0);
+  assert.equal(session.getState(), "listening");
+  assert.ok(calls.resets.wake > resetsBefore.wake);
+  assert.ok(calls.resets.speech > resetsBefore.speech);
+  assert.ok(calls.resets.tracker > resetsBefore.tracker);
+});
+
+test("audio pushed during processing is ignored", async () => {
+  const started = deferred();
+  const finishRunAudio = deferred();
+  const { session, calls } = makeHarness({
+    wakeScores: [WAKE_THRESHOLD],
+    runAudio: async () => {
+      started.resolve();
+      return finishRunAudio.promise;
+    },
+  });
+  await session.start();
+
+  const inFlight = session.pushAudio(makeSessionAudio());
+  await started.promise;
+  assert.equal(session.getState(), "processing");
+  const wakeCalls = calls.wakeChunks.length;
+  await session.pushAudio(new Float32Array(CHUNK));
+  assert.equal(calls.wakeChunks.length, wakeCalls);
+
+  finishRunAudio.resolve({ ok: true, heard: "hello", message: "ok", timings: {} });
+  await inFlight;
+});
+
+test("a runAudio error reports a failure result and resumes listening", async () => {
+  const { session, calls } = makeHarness({
+    wakeScores: [WAKE_THRESHOLD],
+    runAudio: async () => {
+      throw new Error("unavailable");
+    },
+  });
+  await session.start();
+  await session.pushAudio(makeSessionAudio());
+
+  assert.deepEqual(calls.results, [{
+    result: {
+      ok: false,
+      heard: "",
+      message: "The command could not be completed.",
+      timings: { transcribeMs: 0, commandMs: 0 },
+    },
+    reason: "end-of-speech",
+  }]);
+  assert.equal(session.getState(), "listening");
+});
+
+test("stop during recording discards audio and turns the session off", async () => {
+  const { session, calls } = makeHarness({ wakeScores: [WAKE_THRESHOLD] });
+  await session.start();
+  await session.pushAudio(new Float32Array(CHUNK));
+  await session.pushAudio(new Float32Array(SKIP_AFTER_WAKE_SAMPLES));
+  await session.pushAudio(new Float32Array(FRAME).fill(1000));
+
+  await session.stop();
+  await session.pushAudio(new Float32Array(CHUNK));
+
+  assert.equal(session.getState(), "off");
+  assert.equal(calls.encoded.length, 0);
+  assert.equal(calls.runAudio.length, 0);
+  assert.equal(calls.wakeChunks.length, 1);
+});
+
+test("stop during processing keeps the session off and still reports the result", async () => {
+  const started = deferred();
+  const finishRunAudio = deferred();
+  const result = { ok: true, heard: "done", message: "ok", timings: {} };
+  const { session, calls } = makeHarness({
+    wakeScores: [WAKE_THRESHOLD],
+    runAudio: async () => {
+      started.resolve();
+      return finishRunAudio.promise;
+    },
+  });
+  await session.start();
+
+  const inFlight = session.pushAudio(makeSessionAudio());
+  await started.promise;
+  await session.stop();
+  assert.equal(session.getState(), "off");
+  const stoppedResets = { ...calls.resets };
+
+  finishRunAudio.resolve(result);
+  await inFlight;
+
+  assert.equal(session.getState(), "off");
+  assert.deepEqual(calls.results, [{ result, reason: "end-of-speech" }]);
+  assert.ok(calls.resets.wake > stoppedResets.wake);
+  assert.ok(calls.resets.speech > stoppedResets.speech);
+  assert.ok(calls.resets.tracker > stoppedResets.tracker);
+});
+
+test("detector errors are reported and turn the session off without rejecting", async () => {
+  const failure = new Error("wake failed");
+  const { session, calls } = makeHarness({
+    wakePush: async () => {
+      throw failure;
+    },
+  });
+  await session.start();
+
+  await assert.doesNotReject(session.pushAudio(new Float32Array(CHUNK)));
+  assert.equal(calls.errors[0], failure);
+  assert.equal(session.getState(), "off");
+  assert.deepEqual(calls.states, ["listening", "off"]);
+});
+
+test("concurrent push calls stay sequential and preserve call order", async () => {
+  const firstStarted = deferred();
+  const releaseFirst = deferred();
+  let active = 0;
+  let maxActive = 0;
+  const { session, calls } = makeHarness({
+    wakePush: async (chunk) => {
+      active += 1;
+      maxActive = Math.max(maxActive, active);
+      if (calls.wakeChunks.length === 1) {
+        firstStarted.resolve();
+        await releaseFirst.promise;
+      }
+      active -= 1;
+      return 0;
+    },
+  });
+  await session.start();
+
+  const first = new Float32Array(CHUNK).fill(1);
+  const second = new Float32Array(CHUNK).fill(2);
+  const firstPush = session.pushAudio(first);
+  const secondPush = session.pushAudio(second);
+  await firstStarted.promise;
+  assert.equal(calls.wakeChunks.length, 1);
+  releaseFirst.resolve();
+  await Promise.all([firstPush, secondPush]);
+
+  assert.equal(maxActive, 1);
+  assert.equal(calls.wakeChunks.length, 2);
+  assert.equal(calls.wakeChunks[0][0], 1);
+  assert.equal(calls.wakeChunks[1][0], 2);
+});
+
+test("drops new samples that would exceed the queued audio backlog", async () => {
+  const firstStarted = deferred();
+  const releaseFirst = deferred();
+  const seenFirstSamples = [];
+  let pushCount = 0;
+  const { session } = makeHarness({
+    wakePush: async (chunk) => {
+      seenFirstSamples.push(chunk[0]);
+      pushCount += 1;
+      if (pushCount === 1) {
+        firstStarted.resolve();
+        await releaseFirst.promise;
+      }
+      return 0;
+    },
+  });
+  await session.start();
+
+  const firstPush = session.pushAudio(new Float32Array(CHUNK).fill(1));
+  await firstStarted.promise;
+  const backlogPush = session.pushAudio(new Float32Array(MAX_BACKLOG_SAMPLES).fill(2));
+  await session.pushAudio(new Float32Array(1).fill(3));
+  releaseFirst.resolve();
+  await Promise.all([firstPush, backlogPush]);
+
+  assert.ok(seenFirstSamples.includes(2));
+  assert.equal(seenFirstSamples.includes(3), false);
+});
+
+test("rejects non-Float32Array audio and invalid constructor collaborators", async () => {
+  const { session } = makeHarness();
+  await assert.rejects(session.pushAudio([1, 2]), /Float32Array/);
+
+  const valid = makeHarness();
+  const base = {
+    wakeDetector: valid.wakeDetector,
+    speechDetector: valid.speechDetector,
+    tracker: valid.tracker,
+    encodeWav: () => new ArrayBuffer(0),
+    runAudio: async () => ({}),
+    onState() {},
+    onResult() {},
+    onError() {},
+  };
+  assert.throws(
+    () => createHandsFreeSession({ ...base, wakeDetector: {} }),
+    /wakeDetector must provide push\(\) and reset\(\)/,
+  );
+  assert.throws(
+    () => createHandsFreeSession({ ...base, encodeWav: null }),
+    /encodeWav must be a function/,
+  );
+  assert.throws(
+    () => createHandsFreeSession({ ...base, onResult: null }),
+    /onResult must be a function/,
+  );
+});
