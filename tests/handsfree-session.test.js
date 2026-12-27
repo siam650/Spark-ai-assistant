@@ -158,13 +158,14 @@ test("wake threshold is inclusive and a score just below it does not trigger", a
   assert.deepEqual(exact.calls.states, ["listening", "recording"]);
 });
 
-test("one wake emits one recording state event and skips 4800 samples across pushes", async () => {
+test("one wake emits one recording state event and skips configured post-wake samples across pushes", async () => {
   const { session, calls } = makeHarness({ wakeScores: [WAKE_THRESHOLD, 1] });
   await session.start();
 
   await session.pushAudio(new Float32Array(CHUNK));
+  const piece = SKIP_AFTER_WAKE_SAMPLES / 4;
   for (let index = 0; index < 4; index += 1) {
-    const skipped = new Float32Array(1200).fill(1000);
+    const skipped = new Float32Array(piece).fill(1000);
     await session.pushAudio(skipped);
   }
 

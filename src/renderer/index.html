@@ -52,7 +52,8 @@
       touch-action: none;
     }
 
-    #handsfree-toggle[aria-pressed="true"] {
+    #handsfree-toggle[aria-pressed="true"],
+    #speech-toggle[aria-pressed="true"] {
       background: #1d4ed8;
       color: #ffffff;
     }
@@ -86,6 +87,7 @@
     <div class="voice-controls">
       <button id="hold-to-talk" type="button">Hold to talk</button>
       <button id="handsfree-toggle" type="button" aria-pressed="false">Hands-free: Off</button>
+      <button id="speech-toggle" type="button" aria-pressed="true">Spoken replies: On</button>
     </div>
     <p id="handsfree-status" role="status" aria-live="polite"></p>
     <p id="result" role="status" aria-live="polite"></p>

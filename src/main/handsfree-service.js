@@ -80,6 +80,22 @@ function createHandsFreeService({
       runAudio,
       onState: (state) => safeSendState({ state }),
       onResult: ({ result, reason }) => {
+        const rawTimings =
+          result && result.timings && typeof result.timings === "object"
+            ? result.timings
+            : {};
+        const transcribeMs =
+          typeof rawTimings.transcribeMs === "number" &&
+          Number.isFinite(rawTimings.transcribeMs) &&
+          rawTimings.transcribeMs >= 0
+            ? Math.round(rawTimings.transcribeMs)
+            : 0;
+        const commandMs =
+          typeof rawTimings.commandMs === "number" &&
+          Number.isFinite(rawTimings.commandMs) &&
+          rawTimings.commandMs >= 0
+            ? Math.round(rawTimings.commandMs)
+            : 0;
         const safeResult = {
           ok: Boolean(result && typeof result.ok === "boolean" && result.ok),
           heard:
@@ -90,6 +106,7 @@ function createHandsFreeService({
             result && typeof result.message === "string"
               ? result.message.slice(0, 500)
               : "",
+          timings: { transcribeMs, commandMs },
         };
         safeSendState({
           state: currentState(),

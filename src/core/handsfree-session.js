@@ -4,7 +4,7 @@ const { CHUNK } = require("./wakeword-detector");
 const { FRAME } = require("./speech-detector");
 
 const WAKE_THRESHOLD = 0.3;
-const SKIP_AFTER_WAKE_SAMPLES = 4800;
+const SKIP_AFTER_WAKE_SAMPLES = 1600;
 const MAX_BACKLOG_SAMPLES = 48000;
 const MAX_RECORD_SAMPLES = 160000;
 const FAILURE_RESULT = {

@@ -6,10 +6,11 @@ const sendButton = document.getElementById("send-button");
 const holdToTalkButton = document.getElementById("hold-to-talk");
 const handsFreeToggle = document.getElementById("handsfree-toggle");
 const handsFreeStatus = document.getElementById("handsfree-status");
+const speechToggle = document.getElementById("speech-toggle");
 const resultArea = document.getElementById("result");
 const SILENCE_RMS_THRESHOLD = 0.01;
 const HANDSFREE_SAMPLE_RATE = 16000;
-const HANDSFREE_BUFFER_SIZE = 4096;
+const HANDSFREE_BUFFER_SIZE = 2048;
 const HANDSFREE_MAX_CHUNK_SAMPLES = 16000;
 const HANDSFREE_STATES = new Set(["off", "listening", "recording", "processing"]);
 const HANDSFREE_STATUS_TEXT = Object.freeze({
@@ -28,6 +29,42 @@ let handsFreeState = "off";
 let handsFreeCapture = null;
 let handsFreeGeneration = 0;
 let lastHandsFreeError = "";
+let speechEnabled = true;
+let speechBusy = false;
+
+function updateSpeechToggle() {
+  if (!speechToggle) return;
+  speechToggle.disabled = speechBusy;
+  speechToggle.textContent = speechEnabled ? "Spoken replies: On" : "Spoken replies: Off";
+  if (typeof speechToggle.setAttribute === "function") {
+    speechToggle.setAttribute("aria-pressed", speechEnabled ? "true" : "false");
+  }
+}
+
+if (speechToggle) {
+  updateSpeechToggle();
+  speechToggle.addEventListener("click", async () => {
+    if (speechBusy) return;
+    if (!window.spark || typeof window.spark.setSpeechEnabled !== "function") {
+      return;
+    }
+
+    const nextEnabled = !speechEnabled;
+    speechBusy = true;
+    updateSpeechToggle();
+    try {
+      const response = await window.spark.setSpeechEnabled(nextEnabled);
+      if (response && response.ok === true && typeof response.enabled === "boolean") {
+        speechEnabled = response.enabled;
+      }
+    } catch {
+      // Keep the previous toggle state if the IPC call fails.
+    } finally {
+      speechBusy = false;
+      updateSpeechToggle();
+    }
+  });
+}
 
 function updateVoiceControls() {
   const holdActive = isHolding || voiceBusy || Boolean(recordingSession);
@@ -169,7 +206,18 @@ function handleHandsFreePayload(payload) {
       typeof payload.result.message === "string" && payload.result.message
         ? payload.result.message
         : "The command could not be completed.";
-    resultArea.textContent = heard ? "Heard: " + heard + "\n" + message : message;
+    const baseText = heard ? "Heard: " + heard + "\n" + message : message;
+    const timings = payload.result.timings;
+    if (timings && typeof timings === "object") {
+      const transcribeMs = Number.isFinite(timings.transcribeMs) ? timings.transcribeMs : 0;
+      const commandMs = Number.isFinite(timings.commandMs) ? timings.commandMs : 0;
+      resultArea.textContent =
+        baseText +
+        "\nSpeech recognition " + (transcribeMs / 1000).toFixed(1) +
+        " s, command " + (commandMs / 1000).toFixed(1) + " s";
+    } else {
+      resultArea.textContent = baseText;
+    }
   }
 
   if (typeof payload.error === "string" && payload.error) {

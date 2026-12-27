@@ -214,6 +214,7 @@ test("sends sanitized state and result payloads with capped strings", async () =
       ok: "invalid",
       heard: longText,
       message: 17,
+      timings: { transcribeMs: 1234.6, commandMs: -5 },
     }),
   });
   await service.setEnabled(true);
@@ -221,7 +222,7 @@ test("sends sanitized state and result payloads with capped strings", async () =
   for (let index = 0; index < 6; index += 1) {
     await service.handleAudio(pcmBytes(new Int16Array(1280)));
   }
-  await service.handleAudio(pcmBytes(new Int16Array(4800)));
+  await service.handleAudio(pcmBytes(new Int16Array(1600)));
   const recording = new Int16Array(28 * 480);
   recording[0] = 1000;
   await service.handleAudio(pcmBytes(recording));
@@ -230,7 +231,12 @@ test("sends sanitized state and result payloads with capped strings", async () =
   assert.deepEqual(resultState, {
     state: "processing",
     reason: "end-of-speech",
-    result: { ok: false, heard: longText.slice(0, 500), message: "" },
+    result: {
+      ok: false,
+      heard: longText.slice(0, 500),
+      message: "",
+      timings: { transcribeMs: 1235, commandMs: 0 },
+    },
   });
   assert.ok(calls.sent.every((payload) => Object.keys(payload).every((key) =>
     ["state", "reason", "result", "error"].includes(key),

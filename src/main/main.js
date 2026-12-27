@@ -11,6 +11,7 @@ const { createTranscriber } = require("../core/transcriber");
 const { loadWakeWordRunners, loadSpeechRunner } = require("../core/ort-models");
 const wavEncoder = require("../renderer/wav-encoder");
 const volumeAdapter = require("../core/volume-adapter");
+const { createSpeaker } = require("../core/speaker");
 const { createCommandService } = require("./command-service");
 const { createMicrophonePermissionPolicy } = require("./microphone-permissions");
 const { createTranscribeHandler, createAudioRunner } = require("./transcribe-handler");
@@ -116,7 +117,7 @@ function createService() {
 }
 
 function createWindow() {
-  const mainWindow = new BrowserWindow({
+  const window = new BrowserWindow({
     width: 1200,
     height: 800,
     minWidth: 900,
@@ -130,19 +131,20 @@ function createWindow() {
     }
   });
 
-  setMainWindowReference(mainWindow);
-  mainWindow.on("closed", () => clearMainWindowReference(mainWindow));
-  mainWindow.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-  mainWindow.webContents.on("will-navigate", (event, navigationUrl) => {
+  setMainWindowReference(window);
+  window.on("closed", () => clearMainWindowReference(window));
+  window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  window.webContents.on("will-navigate", (event, navigationUrl) => {
     if (navigationUrl !== rendererUrl) event.preventDefault();
   });
 
-  mainWindow.loadFile(rendererPath);
+  window.loadFile(rendererPath);
 }
 
 app.whenReady().then(() => {
   const commandService = createService();
   const transcriber = createTranscriber();
+  const speaker = createSpeaker();
   const microphonePermissions = createMicrophonePermissionPolicy(rendererUrl);
 
   session.defaultSession.setPermissionRequestHandler(
@@ -154,23 +156,52 @@ app.whenReady().then(() => {
       microphonePermissions.check(webContents, permission, requestingOrigin, details),
   );
 
-  ipcMain.handle("spark:process-command", (event, text) => {
+  ipcMain.handle("spark:process-command", async (event, text) => {
     if (!event || !event.senderFrame || event.senderFrame.url !== rendererUrl) {
       return { ok: false, message: "Request rejected." };
     }
-    return commandService.processCommand(text);
+    const result = await commandService.processCommand(text);
+    if (result && typeof result.message === "string") {
+      void speaker.speak(result.message);
+    }
+    return result;
   });
-  ipcMain.handle(
-    "spark:transcribe",
-    createTranscribeHandler({ rendererUrl, transcriber, commandService }),
-  );
+
+  const transcribeHandler = createTranscribeHandler({ rendererUrl, transcriber, commandService });
+  ipcMain.handle("spark:transcribe", async (event, audio) => {
+    const result = await transcribeHandler(event, audio);
+    if (
+      result &&
+      typeof result.message === "string" &&
+      result.message !== "Request rejected."
+    ) {
+      void speaker.speak(result.message);
+    }
+    return result;
+  });
+
+  ipcMain.handle("spark:tts-set", (event, enabled) => {
+    if (!event || !event.senderFrame || event.senderFrame.url !== rendererUrl) {
+      return { ok: false, enabled: speaker.isEnabled(), message: "Request rejected." };
+    }
+    return speaker.setEnabled(enabled);
+  });
+
+  const baseRunAudio = createAudioRunner({ transcriber, commandService });
+  const runAudioWithSpeech = async (audio) => {
+    const result = await baseRunAudio(audio);
+    if (result && typeof result.message === "string") {
+      void speaker.speak(result.message);
+    }
+    return result;
+  };
 
   const handsFreeService = createHandsFreeService({
     loadRunners: async () => ({
       wake: await loadWakeWordRunners(),
       speech: await loadSpeechRunner(),
     }),
-    runAudio: createAudioRunner({ transcriber, commandService }),
+    runAudio: runAudioWithSpeech,
     encodeWav: (samples) => wavEncoder.encodePcmWav(samples),
     sendState: (payload) => {
       if (
@@ -196,6 +227,7 @@ app.whenReady().then(() => {
     return handsFreeService.setEnabled(enabled);
   });
   app.on("will-quit", () => {
+    speaker.stop();
     void handsFreeService.dispose();
   });
 

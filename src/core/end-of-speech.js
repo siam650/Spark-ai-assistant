@@ -1,7 +1,7 @@
 "use strict";
 
 const SPEECH_THRESHOLD = 0.5;
-const END_SILENCE_SEC = 0.8;
+const END_SILENCE_SEC = 0.55;
 const NO_SPEECH_TIMEOUT_SEC = 4;
 const MAX_SEC = 10;
 const FRAME_SEC = 0.03;

@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 const Module = require("node:module");
 const path = require("node:path");
 
-test("exposes only the five fixed Spark methods and routes hands-free IPC safely", () => {
+test("exposes only the six fixed Spark methods and routes IPC safely", () => {
   const preloadPath = path.resolve(__dirname, "../src/preload/index.js");
   const originalLoad = Module._load;
   const bridgeCalls = [];
@@ -61,6 +61,7 @@ test("exposes only the five fixed Spark methods and routes hands-free IPC safely
     "sendHandsFreeAudio",
     "setHandsFree",
     "onHandsFreeState",
+    "setSpeechEnabled",
   ]);
 
   const text = "hello";
@@ -69,10 +70,12 @@ test("exposes only the five fixed Spark methods and routes hands-free IPC safely
   api.transcribeAndRun(audio);
   api.sendHandsFreeAudio(audio);
   api.setHandsFree(true);
+  api.setSpeechEnabled(false);
   assert.deepEqual(invoked, [
     { channel: "spark:process-command", args: [text] },
     { channel: "spark:transcribe", args: [audio] },
     { channel: "spark:handsfree-set", args: [true] },
+    { channel: "spark:tts-set", args: [false] },
   ]);
   assert.deepEqual(sent, [{
     channel: "spark:handsfree-audio",

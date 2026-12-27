@@ -28,4 +28,5 @@ contextBridge.exposeInMainWorld("spark", {
       }
     };
   },
+  setSpeechEnabled: (enabled) => ipcRenderer.invoke("spark:tts-set", enabled),
 });

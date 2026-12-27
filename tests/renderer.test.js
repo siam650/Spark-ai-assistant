@@ -34,11 +34,13 @@ function createHarness(options = {}) {
   const holdToTalkButton = createElement();
   const handsFreeToggle = createElement();
   const handsFreeStatus = createElement();
+  const speechToggle = createElement();
   const resultArea = createElement();
   const windowListeners = {};
   const events = {
     sentAudio: [],
     setHandsFreeCalls: [],
+    setSpeechEnabledCalls: [],
     tracksStopped: 0,
     audioContextClosed: 0,
     disconnected: [],
@@ -56,6 +58,7 @@ function createHarness(options = {}) {
     "hold-to-talk": holdToTalkButton,
     "handsfree-toggle": handsFreeToggle,
     "handsfree-status": handsFreeStatus,
+    "speech-toggle": speechToggle,
     result: resultArea,
   };
 
@@ -128,6 +131,13 @@ function createHarness(options = {}) {
       stateCallback?.({ state: nextState });
       return { ok: true, state: nextState };
     },
+    async setSpeechEnabled(enabled) {
+      events.setSpeechEnabledCalls.push(enabled);
+      if (options.setSpeechEnabled) {
+        return options.setSpeechEnabled(enabled);
+      }
+      return { ok: true, enabled };
+    },
     onHandsFreeState(callback) {
       stateCallback = callback;
       return () => {
@@ -184,6 +194,7 @@ function createHarness(options = {}) {
     holdToTalkButton,
     handsFreeToggle,
     handsFreeStatus,
+    speechToggle,
     resultArea,
     events,
     windowListeners,
@@ -306,9 +317,17 @@ test("hands-free updates status, skips audio while processing, and shows command
   h.emitState({
     state: "processing",
     reason: "end-of-speech",
-    result: { ok: true, heard: "open notepad", message: "Started notepad." },
+    result: {
+      ok: true,
+      heard: "open notepad",
+      message: "Started notepad.",
+      timings: { transcribeMs: 1800, commandMs: 100 },
+    },
   });
-  assert.equal(h.resultArea.textContent, "Heard: open notepad\nStarted notepad.");
+  assert.equal(
+    h.resultArea.textContent,
+    "Heard: open notepad\nStarted notepad.\nSpeech recognition 1.8 s, command 0.1 s",
+  );
 
   h.emitState({ state: "listening" });
   assert.equal(h.handsFreeStatus.textContent, "Hands-free: listening for wake word...");
@@ -368,4 +387,33 @@ test("hands-free does not load models when microphone access is denied", async (
   assert.equal(h.handsFreeToggle.textContent, "Hands-free: Off");
   assert.equal(h.holdToTalkButton.disabled, false);
   assert.equal(h.handsFreeStatus.textContent, "Microphone access is unavailable.");
+});
+
+test("spoken replies toggle calls IPC and updates aria-pressed and label", async () => {
+  const h = createHarness();
+  assert.equal(h.speechToggle.textContent, "Spoken replies: On");
+  assert.equal(h.speechToggle.attributes["aria-pressed"], "true");
+
+  await h.speechToggle.listeners.click();
+  assert.deepEqual(h.events.setSpeechEnabledCalls, [false]);
+  assert.equal(h.speechToggle.textContent, "Spoken replies: Off");
+  assert.equal(h.speechToggle.attributes["aria-pressed"], "false");
+
+  await h.speechToggle.listeners.click();
+  assert.deepEqual(h.events.setSpeechEnabledCalls, [false, true]);
+  assert.equal(h.speechToggle.textContent, "Spoken replies: On");
+  assert.equal(h.speechToggle.attributes["aria-pressed"], "true");
+});
+
+test("spoken replies toggle preserves state if IPC fails", async () => {
+  const h = createHarness({
+    setSpeechEnabled: async () => {
+      throw new Error("ipc failed");
+    },
+  });
+
+  await h.speechToggle.listeners.click();
+  assert.equal(h.speechToggle.textContent, "Spoken replies: On");
+  assert.equal(h.speechToggle.attributes["aria-pressed"], "true");
+  assert.equal(h.speechToggle.disabled, false);
 });
