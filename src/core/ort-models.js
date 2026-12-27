@@ -90,4 +90,36 @@ async function loadWakeWordRunners({
   return { runMel, runEmbedding, runWake, dispose };
 }
 
-module.exports = { loadWakeWordRunners };
+async function loadSpeechRunner({ dir } = {}) {
+  const modelDir =
+    dir === undefined
+      ? process.env.SPARK_WAKEWORD_DIR || DEFAULT_WAKEWORD_DIR
+      : dir;
+  const modelPath = path.join(modelDir, "silero_vad.onnx");
+  await ensureModelExists(modelPath);
+
+  const ort = require("onnxruntime-node");
+  const session = await ort.InferenceSession.create(modelPath);
+
+  async function runVad({ frame, h, c }) {
+    const outputs = await session.run({
+      input: new ort.Tensor("float32", frame, [1, 480]),
+      sr: new ort.Tensor("int64", new BigInt64Array([16000n]), []),
+      h: new ort.Tensor("float32", h, [2, 1, 64]),
+      c: new ort.Tensor("float32", c, [2, 1, 64]),
+    });
+    return {
+      probability: outputs.output.data[0],
+      h: new Float32Array(outputs.hn.data),
+      c: new Float32Array(outputs.cn.data),
+    };
+  }
+
+  async function dispose() {
+    await session.release();
+  }
+
+  return { runVad, dispose };
+}
+
+module.exports = { loadWakeWordRunners, loadSpeechRunner };
