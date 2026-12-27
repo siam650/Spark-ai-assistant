@@ -237,7 +237,7 @@ function handleHandsFreePayload(payload) {
 }
 
 function startHandsFreeCapture(stream) {
-  const audioContext = new window.AudioContext();
+  const audioContext = new window.AudioContext({ sampleRate: 16000 });
   if (typeof audioContext.resume === "function" && audioContext.state === "suspended") {
     void audioContext.resume().catch(() => {});
   }
