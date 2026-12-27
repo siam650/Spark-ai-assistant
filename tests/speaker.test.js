@@ -8,44 +8,64 @@ const { MAX_SPEAK_CHARS, sanitizeSpeechText, createSpeaker } = require("../src/c
 function createFakeChild() {
   const child = new EventEmitter();
   child.killed = false;
-  child.stdinData = [];
+  child.writes = [];
   child.stdin = new EventEmitter();
-  child.stdin.end = (chunk, encoding) => {
-    child.stdinData.push({ chunk, encoding });
+  child.stdin.write = (line) => {
+    child.writes.push(line);
+    return true;
   };
+  child.stdout = new EventEmitter();
   child.kill = () => {
     child.killed = true;
+    return true;
   };
   return child;
+}
+
+function createFakeSpeaker(options = {}) {
+  const children = [];
+  const calls = [];
+  const speaker = createSpeaker({
+    platform: "win32",
+    spawnImpl(command, args, spawnOptions) {
+      calls.push({ command, args, options: spawnOptions });
+      if (options.spawnImpl) {
+        return options.spawnImpl(command, args, spawnOptions, children);
+      }
+      const child = createFakeChild();
+      children.push(child);
+      return child;
+    },
+    ...options,
+  });
+  return { speaker, children, calls };
+}
+
+function announceReady(child) {
+  child.stdout.emit("data", Buffer.from("READY\n", "ascii"));
+}
+
+function announceDone(child, id) {
+  child.stdout.emit("data", Buffer.from(`DONE ${id}\n`, "ascii"));
 }
 
 test("sanitizeSpeechText strips control characters, collapses whitespace, and caps length", () => {
   assert.equal(sanitizeSpeechText(null), "");
   assert.equal(sanitizeSpeechText("   \n\t  "), "");
   assert.equal(sanitizeSpeechText("Hello\u0000\n  world!\t"), "Hello world!");
-
-  const long = "a".repeat(MAX_SPEAK_CHARS + 50);
-  const cleaned = sanitizeSpeechText(long);
-  assert.equal(cleaned.length, MAX_SPEAK_CHARS);
+  assert.equal(sanitizeSpeechText("a".repeat(MAX_SPEAK_CHARS + 50)).length, MAX_SPEAK_CHARS);
 });
 
-test("spawns PowerShell with fixed args, shell disabled, and writes UTF-8 text to stdin", async () => {
-  const calls = [];
-  const child = createFakeChild();
-  const speaker = createSpeaker({
-    platform: "win32",
-    scriptPath: "C:\\spark\\scripts\\speak.ps1",
+test("uses fixed PowerShell invocation and reuses one worker across UTF-8 SAY lines", async () => {
+  const { speaker, children, calls } = createFakeSpeaker({
+    scriptPath: "C:\\spark\\scripts\\speak-worker.ps1",
     powershellPath: "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
-    spawnImpl(command, args, options) {
-      calls.push({ command, args, options });
-      return child;
-    },
   });
+  const firstText = "Héllo\n$(Get-Process); `world`";
+  const first = speaker.speak(firstText);
+  const child = children[0];
 
-  const promise = speaker.speak("Hello $(Get-Process); `world`");
-  assert.equal(speaker.isSpeaking(), true);
-  assert.equal(calls.length, 1);
-  assert.deepEqual(calls[0], {
+  assert.deepEqual(calls, [{
     command: "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
     args: [
       "-NoProfile",
@@ -53,150 +73,199 @@ test("spawns PowerShell with fixed args, shell disabled, and writes UTF-8 text t
       "-ExecutionPolicy",
       "Bypass",
       "-File",
-      "C:\\spark\\scripts\\speak.ps1",
+      "C:\\spark\\scripts\\speak-worker.ps1",
     ],
     options: {
       shell: false,
       windowsHide: true,
-      stdio: ["pipe", "ignore", "ignore"],
+      stdio: ["pipe", "pipe", "ignore"],
     },
-  });
-  assert.deepEqual(child.stdinData, [
-    { chunk: "Hello $(Get-Process); `world`", encoding: "utf8" },
-  ]);
+  }]);
 
-  child.emit("close", 0);
-  assert.deepEqual(await promise, { ok: true });
-  assert.equal(speaker.isSpeaking(), false);
-});
-
-test("starting a new reply cancels the active speech process", async () => {
-  const children = [];
-  const speaker = createSpeaker({
-    platform: "win32",
-    spawnImpl() {
-      const child = createFakeChild();
-      children.push(child);
-      return child;
-    },
-  });
-
-  const first = speaker.speak("First reply");
-  const second = speaker.speak("Second reply");
-
-  assert.equal(children[0].killed, true);
-  assert.deepEqual(await first, { ok: false, cancelled: true });
-
-  // Late close from the killed first process must not clear the second active reply.
-  children[0].emit("close", 1);
+  announceReady(child);
+  await Promise.resolve();
+  const firstCleaned = sanitizeSpeechText(firstText);
+  assert.equal(
+    child.writes[0],
+    `SAY 1 ${Buffer.from(firstCleaned, "utf8").toString("base64")}\n`,
+  );
+  assert.equal(child.writes[0].includes(firstText), false);
+  child.stdout.emit("data", Buffer.from("garbage\nDONE 999\n", "ascii"));
   assert.equal(speaker.isSpeaking(), true);
+  announceDone(child, 1);
+  assert.deepEqual(await first, { ok: true });
 
-  children[1].emit("close", 0);
+  const second = speaker.speak("Second");
+  await Promise.resolve();
+  assert.equal(calls.length, 1);
+  assert.equal(child.writes[1], `SAY 2 ${Buffer.from("Second").toString("base64")}\n`);
+  announceDone(child, 2);
   assert.deepEqual(await second, { ok: true });
+});
+
+test("discards oversized stdout lines and resumes parsing protocol lines", async () => {
+  const { speaker, children } = createFakeSpeaker();
+  const warmed = speaker.prewarm();
+  const child = children[0];
+  child.stdout.emit("data", Buffer.from("x".repeat(65537), "ascii"));
+  child.stdout.emit("data", Buffer.from("\nREADY\n", "ascii"));
+  await warmed;
+  assert.equal(child.killed, false);
+});
+
+test("a second speak cancels the first and writes the replacement without another spawn", async () => {
+  const { speaker, children, calls } = createFakeSpeaker();
+  const first = speaker.speak("First reply");
+  const activeChild = children[0];
+  announceReady(activeChild);
+  await Promise.resolve();
+
+  const second = speaker.speak("Second reply");
+  assert.deepEqual(await first, { ok: false, cancelled: true });
+  await Promise.resolve();
+  assert.equal(activeChild.writes[1], `SAY 2 ${Buffer.from("Second reply").toString("base64")}\n`);
+  assert.equal(calls.length, 1);
+  announceDone(activeChild, 1);
+  assert.equal(speaker.isSpeaking(), true);
+  announceDone(activeChild, 2);
+  assert.deepEqual(await second, { ok: true });
+});
+
+test("stop sends STOP and resolves the pending utterance as cancelled", async () => {
+  const { speaker, children } = createFakeSpeaker();
+  const pending = speaker.speak("Speaking now");
+  const child = children[0];
+  announceReady(child);
+  await Promise.resolve();
+  speaker.stop();
+  assert.equal(child.writes[1], "STOP\n");
+  assert.deepEqual(await pending, { ok: false, cancelled: true });
   assert.equal(speaker.isSpeaking(), false);
 });
 
-test("setEnabled validates booleans, skips speech when disabled, and stops active speech", async () => {
-  const child = createFakeChild();
-  let spawns = 0;
-  const speaker = createSpeaker({
-    platform: "win32",
-    spawnImpl() {
-      spawns += 1;
-      return child;
-    },
-  });
-
+test("setEnabled requires a boolean and disabling stops then kills the worker", async () => {
+  const { speaker, children } = createFakeSpeaker();
   assert.deepEqual(speaker.setEnabled("no"), {
     ok: false,
     enabled: true,
     message: "Invalid request.",
   });
-
   const pending = speaker.speak("Speaking now");
+  const child = children[0];
+  announceReady(child);
+  await Promise.resolve();
   assert.deepEqual(speaker.setEnabled(false), { ok: true, enabled: false });
+  assert.equal(child.writes[1], "STOP\n");
   assert.equal(child.killed, true);
   assert.deepEqual(await pending, { ok: false, cancelled: true });
-
-  assert.deepEqual(await speaker.speak("Ignored while muted"), {
-    ok: false,
-    skipped: true,
-  });
-  assert.equal(spawns, 1);
-
-  assert.deepEqual(speaker.setEnabled(true), { ok: true, enabled: true });
-  assert.equal(speaker.isEnabled(), true);
+  assert.deepEqual(await speaker.speak("Muted"), { ok: false, skipped: true });
+  assert.equal(speaker.setEnabled(true).enabled, true);
 });
 
-test("handles non-Windows platforms, blank text, spawn errors, non-zero exit, and timeouts", async () => {
-  const macSpeaker = createSpeaker({
-    platform: "darwin",
-    spawnImpl() {
-      throw new Error("should not spawn");
-    },
-  });
-  assert.deepEqual(await macSpeaker.speak("Hello"), {
+test("worker exit fails pending speech and the next speak starts a fresh worker", async () => {
+  const { speaker, children } = createFakeSpeaker();
+  const first = speaker.speak("First");
+  const firstChild = children[0];
+  announceReady(firstChild);
+  await Promise.resolve();
+  firstChild.emit("exit", 1);
+  assert.deepEqual(await first, {
     ok: false,
-    message: "Spoken replies require Windows.",
+    message: "Could not speak the reply.",
   });
 
-  let spawned = 0;
-  const blankSpeaker = createSpeaker({
-    platform: "win32",
-    spawnImpl() {
-      spawned += 1;
-      return createFakeChild();
-    },
-  });
-  assert.deepEqual(await blankSpeaker.speak("   "), { ok: false, skipped: true });
-  assert.equal(spawned, 0);
+  const second = speaker.speak("Next");
+  const secondChild = children[1];
+  announceReady(secondChild);
+  await Promise.resolve();
+  announceDone(secondChild, 2);
+  assert.deepEqual(await second, { ok: true });
+});
 
-  const throwingSpeaker = createSpeaker({
+test("timeouts kill the worker and resolve with failure", async () => {
+  const { speaker, children } = createFakeSpeaker({ timeoutMs: 15 });
+  const result = await speaker.speak("Too slow");
+  assert.equal(children[0].killed, true);
+  assert.deepEqual(result, { ok: false, message: "Could not speak the reply." });
+});
+
+test("spawn throwing resolves failure", async () => {
+  const speaker = createSpeaker({
     platform: "win32",
     spawnImpl() {
       throw new Error("spawn failure");
     },
   });
-  assert.deepEqual(await throwingSpeaker.speak("Hello"), {
+  assert.deepEqual(await speaker.speak("Hello"), {
     ok: false,
     message: "Could not speak the reply.",
   });
+  await assert.doesNotReject(speaker.prewarm());
+});
 
-  const errorChild = createFakeChild();
-  const errorSpeaker = createSpeaker({
-    platform: "win32",
-    spawnImpl: () => errorChild,
+test("non-Windows platform skips worker startup and rejects spoken replies", async () => {
+  let spawns = 0;
+  const speaker = createSpeaker({
+    platform: "darwin",
+    spawnImpl() {
+      spawns += 1;
+      throw new Error("should not spawn");
+    },
   });
-  const errorPromise = errorSpeaker.speak("Hello");
-  errorChild.stdin.emit("error", new Error("EPIPE"));
-  errorChild.emit("error", new Error("failed"));
-  assert.deepEqual(await errorPromise, {
+  assert.deepEqual(await speaker.speak("Hello"), {
     ok: false,
-    message: "Could not speak the reply.",
+    message: "Spoken replies require Windows.",
   });
+  await speaker.prewarm();
+  assert.equal(spawns, 0);
+});
 
-  const failChild = createFakeChild();
-  const failSpeaker = createSpeaker({
-    platform: "win32",
-    spawnImpl: () => failChild,
+test("prewarm resolves on READY and on worker failure", async () => {
+  const { speaker, children } = createFakeSpeaker();
+  let resolved = false;
+  const ready = speaker.prewarm().then(() => {
+    resolved = true;
   });
-  const failPromise = failSpeaker.speak("Hello");
-  failChild.emit("close", 1);
-  assert.deepEqual(await failPromise, {
-    ok: false,
-    message: "Could not speak the reply.",
-  });
+  await Promise.resolve();
+  assert.equal(resolved, false);
+  announceReady(children[0]);
+  await ready;
+  assert.equal(resolved, true);
 
-  const slowChild = createFakeChild();
-  const slowSpeaker = createSpeaker({
-    platform: "win32",
-    timeoutMs: 15,
-    spawnImpl: () => slowChild,
+  const failed = createFakeSpeaker();
+  const failureReady = failed.speaker.prewarm();
+  failed.children[0].emit("error", new Error("failed"));
+  await assert.doesNotReject(failureReady);
+});
+
+test("whenIdle resolves immediately and after matching DONE", async () => {
+  const { speaker, children } = createFakeSpeaker();
+  await speaker.whenIdle();
+  const pending = speaker.speak("Working");
+  const child = children[0];
+  announceReady(child);
+  await Promise.resolve();
+  let idleResolved = false;
+  const idle = speaker.whenIdle().then(() => {
+    idleResolved = true;
   });
-  const timeoutResult = await slowSpeaker.speak("Too slow");
-  assert.equal(slowChild.killed, true);
-  assert.deepEqual(timeoutResult, {
-    ok: false,
-    message: "Could not speak the reply.",
-  });
+  await Promise.resolve();
+  assert.equal(idleResolved, false);
+  announceDone(child, 1);
+  await Promise.all([pending, idle]);
+  assert.equal(idleResolved, true);
+});
+
+test("dispose is safe before and after spawning", async () => {
+  const unused = createFakeSpeaker();
+  assert.doesNotThrow(() => unused.speaker.dispose());
+  assert.equal(unused.calls.length, 0);
+
+  const spawned = createFakeSpeaker();
+  const pending = spawned.speaker.speak("Dispose me");
+  const child = spawned.children[0];
+  spawned.speaker.dispose();
+  assert.equal(child.killed, true);
+  assert.deepEqual(await pending, { ok: false, cancelled: true });
+  assert.doesNotThrow(() => spawned.speaker.dispose());
 });

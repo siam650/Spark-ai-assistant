@@ -227,11 +227,12 @@ app.whenReady().then(() => {
     return handsFreeService.setEnabled(enabled);
   });
   app.on("will-quit", () => {
-    speaker.stop();
+    speaker.dispose();
     void handsFreeService.dispose();
   });
 
   createWindow();
+  void speaker.prewarm();
   void new OllamaClient().warmUp();
 
   app.on("activate", () => {
