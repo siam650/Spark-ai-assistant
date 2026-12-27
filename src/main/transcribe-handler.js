@@ -12,10 +12,7 @@ function isByteArray(value) {
   return value instanceof Uint8Array;
 }
 
-function createTranscribeHandler({ rendererUrl, transcriber, commandService }) {
-  if (typeof rendererUrl !== "string") {
-    throw new Error("An app renderer URL is required.");
-  }
+function createAudioRunner({ transcriber, commandService }) {
   if (!transcriber || typeof transcriber.transcribe !== "function") {
     throw new Error("A transcriber with a transcribe method is required.");
   }
@@ -23,26 +20,7 @@ function createTranscribeHandler({ rendererUrl, transcriber, commandService }) {
     throw new Error("A command service with a processCommand method is required.");
   }
 
-  return async function transcribeAndRun(event, audio) {
-    if (!event || !event.senderFrame || event.senderFrame.url !== rendererUrl) {
-      return {
-        ok: false,
-        heard: "",
-        message: REQUEST_REJECTED,
-        timings: { transcribeMs: 0, commandMs: 0 },
-      };
-    }
-
-    if ((!isArrayBuffer(audio) && !isByteArray(audio)) || audio.byteLength > MAX_AUDIO_BYTES) {
-      return {
-        ok: false,
-        heard: "",
-        message: REQUEST_REJECTED,
-        timings: { transcribeMs: 0, commandMs: 0 },
-      };
-    }
-
-    const audioBytes = isArrayBuffer(audio) ? new Uint8Array(audio) : audio;
+  return async function runAudio(audioBytes) {
     let result;
     let transcribeMs = 0;
     let transcribeFailed = false;
@@ -120,4 +98,41 @@ function createTranscribeHandler({ rendererUrl, transcriber, commandService }) {
   };
 }
 
-module.exports = { createTranscribeHandler, MAX_AUDIO_BYTES };
+function createTranscribeHandler({ rendererUrl, transcriber, commandService }) {
+  if (typeof rendererUrl !== "string") {
+    throw new Error("An app renderer URL is required.");
+  }
+  if (!transcriber || typeof transcriber.transcribe !== "function") {
+    throw new Error("A transcriber with a transcribe method is required.");
+  }
+  if (!commandService || typeof commandService.processCommand !== "function") {
+    throw new Error("A command service with a processCommand method is required.");
+  }
+
+  const runAudio = createAudioRunner({ transcriber, commandService });
+
+  return async function transcribeAndRun(event, audio) {
+    if (!event || !event.senderFrame || event.senderFrame.url !== rendererUrl) {
+      return {
+        ok: false,
+        heard: "",
+        message: REQUEST_REJECTED,
+        timings: { transcribeMs: 0, commandMs: 0 },
+      };
+    }
+
+    if ((!isArrayBuffer(audio) && !isByteArray(audio)) || audio.byteLength > MAX_AUDIO_BYTES) {
+      return {
+        ok: false,
+        heard: "",
+        message: REQUEST_REJECTED,
+        timings: { transcribeMs: 0, commandMs: 0 },
+      };
+    }
+
+    const audioBytes = isArrayBuffer(audio) ? new Uint8Array(audio) : audio;
+    return runAudio(audioBytes);
+  };
+}
+
+module.exports = { createTranscribeHandler, createAudioRunner, MAX_AUDIO_BYTES };
