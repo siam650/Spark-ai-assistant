@@ -41,9 +41,27 @@
       padding: 10px 16px;
     }
 
-    #hold-to-talk {
+    .voice-controls {
+      display: flex;
+      gap: 8px;
       margin-top: 16px;
+      flex-wrap: wrap;
+    }
+
+    #hold-to-talk {
       touch-action: none;
+    }
+
+    #handsfree-toggle[aria-pressed="true"] {
+      background: #1d4ed8;
+      color: #ffffff;
+    }
+
+    #handsfree-status {
+      min-height: 1.2em;
+      margin: 8px 0 0;
+      color: #93c5fd;
+      font-size: 0.9rem;
     }
 
     #result {
@@ -65,7 +83,11 @@
       <input id="command-input" type="text" autocomplete="off">
       <button id="send-button" type="submit">Send</button>
     </form>
-    <button id="hold-to-talk" type="button">Hold to talk</button>
+    <div class="voice-controls">
+      <button id="hold-to-talk" type="button">Hold to talk</button>
+      <button id="handsfree-toggle" type="button" aria-pressed="false">Hands-free: Off</button>
+    </div>
+    <p id="handsfree-status" role="status" aria-live="polite"></p>
     <p id="result" role="status" aria-live="polite"></p>
   </main>
 </body>

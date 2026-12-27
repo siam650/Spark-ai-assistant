@@ -8,13 +8,27 @@ const { createClock } = require("../core/clock");
 const { OllamaClient } = require("../core/ollama-client");
 const { createToolExecutor } = require("../core/tool-executor");
 const { createTranscriber } = require("../core/transcriber");
+const { loadWakeWordRunners, loadSpeechRunner } = require("../core/ort-models");
+const wavEncoder = require("../renderer/wav-encoder");
 const volumeAdapter = require("../core/volume-adapter");
 const { createCommandService } = require("./command-service");
 const { createMicrophonePermissionPolicy } = require("./microphone-permissions");
-const { createTranscribeHandler } = require("./transcribe-handler");
+const { createTranscribeHandler, createAudioRunner } = require("./transcribe-handler");
+const { createHandsFreeService } = require("./handsfree-service");
 
 const rendererPath = path.join(__dirname, "../renderer/index.html");
 const rendererUrl = pathToFileURL(path.resolve(rendererPath)).href;
+let mainWindow;
+
+function setMainWindowReference(window) {
+  mainWindow = window;
+}
+
+function clearMainWindowReference(window) {
+  if (mainWindow === window) {
+    mainWindow = null;
+  }
+}
 
 function createOpenWebsiteHandler() {
   return async function openWebsite(value) {
@@ -116,6 +130,8 @@ function createWindow() {
     }
   });
 
+  setMainWindowReference(mainWindow);
+  mainWindow.on("closed", () => clearMainWindowReference(mainWindow));
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   mainWindow.webContents.on("will-navigate", (event, navigationUrl) => {
     if (navigationUrl !== rendererUrl) event.preventDefault();
@@ -148,6 +164,40 @@ app.whenReady().then(() => {
     "spark:transcribe",
     createTranscribeHandler({ rendererUrl, transcriber, commandService }),
   );
+
+  const handsFreeService = createHandsFreeService({
+    loadRunners: async () => ({
+      wake: await loadWakeWordRunners(),
+      speech: await loadSpeechRunner(),
+    }),
+    runAudio: createAudioRunner({ transcriber, commandService }),
+    encodeWav: (samples) => wavEncoder.encodePcmWav(samples),
+    sendState: (payload) => {
+      if (
+        mainWindow &&
+        !mainWindow.isDestroyed() &&
+        mainWindow.webContents.getURL() === rendererUrl
+      ) {
+        mainWindow.webContents.send("spark:handsfree-state", payload);
+      }
+    },
+    logError: (error) => console.error("Hands-free:", error),
+  });
+  ipcMain.on("spark:handsfree-audio", (event, data) => {
+    if (!event || !event.senderFrame || event.senderFrame.url !== rendererUrl) {
+      return;
+    }
+    handsFreeService.handleAudio(data);
+  });
+  ipcMain.handle("spark:handsfree-set", (event, enabled) => {
+    if (!event || !event.senderFrame || event.senderFrame.url !== rendererUrl) {
+      return { ok: false, state: "off", message: "Request rejected." };
+    }
+    return handsFreeService.setEnabled(enabled);
+  });
+  app.on("will-quit", () => {
+    void handsFreeService.dispose();
+  });
 
   createWindow();
   void new OllamaClient().warmUp();
