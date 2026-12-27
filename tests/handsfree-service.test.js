@@ -37,7 +37,7 @@ function makeRunners({
         runVad:
           runVad ||
           (async ({ frame }) => ({
-            probability: frame[0] > 0.02 ? 0.9 : 0.1,
+            probability: frame.some((sample) => sample > 0.02) ? 0.9 : 0.1,
             h: new Float32Array(128),
             c: new Float32Array(128),
           })),
@@ -95,6 +95,22 @@ function pcmBytes(samples) {
   return bytes;
 }
 
+function withTimeout(promise, label) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`Timed out waiting for ${label}.`)), 1000);
+    Promise.resolve(promise).then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error) => {
+        clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
+}
+
 test("loads runners lazily and reuses them across enable and disable", async () => {
   const { service, calls } = makeService();
   assert.equal(service.getState(), "off");
@@ -125,7 +141,7 @@ test("serializes concurrent enable and disable requests", async () => {
   const enable = service.setEnabled(true);
   const disable = service.setEnabled(false);
 
-  await loadStarted;
+  await withTimeout(loadStarted, "runner load");
   finishLoad(runnerSet.runners);
   assert.deepEqual(await enable, { ok: true, state: "listening" });
   assert.deepEqual(await disable, { ok: true, state: "off" });
@@ -224,7 +240,7 @@ test("sends sanitized state and result payloads with capped strings", async () =
   }
   await service.handleAudio(pcmBytes(new Int16Array(1600)));
   const recording = new Int16Array(28 * 480);
-  recording[0] = 1000;
+  recording.fill(1000, 0, 8 * 480);
   await service.handleAudio(pcmBytes(recording));
 
   const resultState = calls.sent.find((payload) => payload.reason === "end-of-speech");
@@ -310,14 +326,14 @@ test("passes waitBeforeListening through and validates its type", async () => {
   await service.handleAudio(pcmBytes(new Int16Array(1600)));
 
   const recording = new Int16Array(28 * 480);
-  recording[0] = 1000;
+  recording.fill(1000, 0, 8 * 480);
   const processing = service.handleAudio(pcmBytes(recording));
-  await started;
+  await withTimeout(started, "service speech wait start");
   assert.equal(service.getState(), "processing");
   assert.equal(waitCalls, 1);
 
   releaseWait();
-  await processing;
+  await withTimeout(processing, "service speech wait completion");
   assert.equal(service.getState(), "listening");
   await service.dispose();
 });

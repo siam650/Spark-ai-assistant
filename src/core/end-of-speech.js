@@ -12,13 +12,19 @@ function createEndOfSpeechTracker({
   noSpeechTimeoutSec = NO_SPEECH_TIMEOUT_SEC,
   maxSec = MAX_SEC,
   frameSec = FRAME_SEC,
+  minSpeechFrames = 1,
 } = {}) {
+  if (!Number.isInteger(minSpeechFrames) || minSpeechFrames < 1) {
+    throw new TypeError("minSpeechFrames must be an integer greater than or equal to 1.");
+  }
+
   const endSilenceFrames = Math.round(endSilenceSec / frameSec);
   const noSpeechFrames = Math.round(noSpeechTimeoutSec / frameSec);
   const maxFrames = Math.round(maxSec / frameSec);
 
   let frames = 0;
   let silentFrames = 0;
+  let consecutiveSpeechFrames = 0;
   let speechStarted = false;
   let result = null;
 
@@ -31,10 +37,19 @@ function createEndOfSpeechTracker({
     }
 
     frames += 1;
-    if (probability >= threshold) {
-      speechStarted = true;
+    if (!speechStarted) {
+      if (probability >= threshold) {
+        consecutiveSpeechFrames += 1;
+        if (consecutiveSpeechFrames >= minSpeechFrames) {
+          speechStarted = true;
+          silentFrames = 0;
+        }
+      } else {
+        consecutiveSpeechFrames = 0;
+      }
+    } else if (probability >= threshold) {
       silentFrames = 0;
-    } else if (speechStarted) {
+    } else {
       silentFrames += 1;
     }
 
@@ -53,6 +68,7 @@ function createEndOfSpeechTracker({
   function reset() {
     frames = 0;
     silentFrames = 0;
+    consecutiveSpeechFrames = 0;
     speechStarted = false;
     result = null;
   }

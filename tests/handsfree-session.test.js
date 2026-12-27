@@ -7,6 +7,7 @@ const { FRAME } = require("../src/core/speech-detector");
 const { createEndOfSpeechTracker } = require("../src/core/end-of-speech");
 const {
   WAKE_THRESHOLD,
+  PRE_ROLL_SAMPLES,
   SKIP_AFTER_WAKE_SAMPLES,
   MAX_BACKLOG_SAMPLES,
   createHandsFreeSession,
@@ -18,6 +19,22 @@ function deferred() {
     resolve = complete;
   });
   return { promise, resolve };
+}
+
+function withTimeout(promise, label) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`Timed out waiting for ${label}.`)), 1000);
+    Promise.resolve(promise).then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error) => {
+        clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
 }
 
 function makeHarness({
@@ -67,7 +84,7 @@ function makeHarness({
       if (speechPush) {
         return speechPush(frame, calls);
       }
-      return [frame[0] === 1000 ? 0.9 : 0.1];
+      return [frame.some((sample) => sample >= 1000) ? 0.9 : 0.1];
     },
     async reset() {
       calls.resets.speech += 1;
@@ -122,8 +139,9 @@ function makeRecording() {
 }
 
 function makeSessionAudio(recording = makeRecording()) {
-  const audio = new Float32Array(CHUNK + SKIP_AFTER_WAKE_SAMPLES + recording.length);
-  audio.set(recording, CHUNK + SKIP_AFTER_WAKE_SAMPLES);
+  const recordingStart = CHUNK % FRAME;
+  const audio = new Float32Array(recordingStart + recording.length);
+  audio.set(recording, recordingStart);
   return audio;
 }
 
@@ -158,21 +176,20 @@ test("wake threshold is inclusive and a score just below it does not trigger", a
   assert.deepEqual(exact.calls.states, ["listening", "recording"]);
 });
 
-test("one wake emits one recording state event and skips configured post-wake samples across pushes", async () => {
-  const { session, calls } = makeHarness({ wakeScores: [WAKE_THRESHOLD, 1] });
+test("wake trigger records the frame-aligned pre-roll without skipping post-wake samples", async () => {
+  const { session, calls } = makeHarness({ wakeScores: [WAKE_THRESHOLD] });
   await session.start();
 
-  await session.pushAudio(new Float32Array(CHUNK));
-  const piece = SKIP_AFTER_WAKE_SAMPLES / 4;
-  for (let index = 0; index < 4; index += 1) {
-    const skipped = new Float32Array(piece).fill(1000);
-    await session.pushAudio(skipped);
-  }
+  await session.pushAudio(new Float32Array(CHUNK).fill(1000));
+  await session.pushAudio(new Float32Array(FRAME).fill(2000));
 
+  assert.equal(SKIP_AFTER_WAKE_SAMPLES, 0);
   assert.equal(session.getState(), "recording");
   assert.deepEqual(calls.states, ["listening", "recording"]);
   assert.equal(calls.wakeChunks.length, 1);
-  assert.equal(calls.speechFrames.length, 0);
+  assert.equal(calls.speechFrames.length, Math.floor(CHUNK / FRAME) + 1);
+  assert.equal(calls.speechFrames[0][0], 1000);
+  assert.equal(calls.speechFrames[calls.speechFrames.length - 1][0], 2000);
 });
 
 test("odd push sizes and one large push record the same audio", async () => {
@@ -183,10 +200,12 @@ test("odd push sizes and one large push record the same audio", async () => {
   const odd = makeHarness({ wakeScores: [WAKE_THRESHOLD] });
   await odd.session.start();
   const audio = makeSessionAudio();
+  let offset = 0;
   for (const size of [100, 777, 1500]) {
-    await odd.session.pushAudio(audio.subarray(0, size));
+    await odd.session.pushAudio(audio.subarray(offset, offset + size));
+    offset += size;
   }
-  await odd.session.pushAudio(audio.subarray(2377));
+  await odd.session.pushAudio(audio.subarray(offset));
 
   assert.equal(large.calls.encoded.length, 1);
   assert.equal(odd.calls.encoded.length, 1);
@@ -258,14 +277,14 @@ test("audio pushed during processing is ignored", async () => {
   await session.start();
 
   const inFlight = session.pushAudio(makeSessionAudio());
-  await started.promise;
+  await withTimeout(started.promise, "runAudio start");
   assert.equal(session.getState(), "processing");
   const wakeCalls = calls.wakeChunks.length;
   await session.pushAudio(new Float32Array(CHUNK));
   assert.equal(calls.wakeChunks.length, wakeCalls);
 
   finishRunAudio.resolve({ ok: true, heard: "hello", message: "ok", timings: {} });
-  await inFlight;
+  await withTimeout(inFlight, "runAudio completion");
 });
 
 test("a runAudio error reports a failure result and resumes listening", async () => {
@@ -320,13 +339,13 @@ test("stop during processing keeps the session off and still reports the result"
   await session.start();
 
   const inFlight = session.pushAudio(makeSessionAudio());
-  await started.promise;
+  await withTimeout(started.promise, "runAudio start");
   await session.stop();
   assert.equal(session.getState(), "off");
   const stoppedResets = { ...calls.resets };
 
   finishRunAudio.resolve(result);
-  await inFlight;
+  await withTimeout(inFlight, "runAudio completion");
 
   assert.equal(session.getState(), "off");
   assert.deepEqual(calls.results, [{ result, reason: "end-of-speech" }]);
@@ -361,7 +380,7 @@ test("concurrent push calls stay sequential and preserve call order", async () =
       maxActive = Math.max(maxActive, active);
       if (calls.wakeChunks.length === 1) {
         firstStarted.resolve();
-        await releaseFirst.promise;
+        await withTimeout(releaseFirst.promise, "first wake release");
       }
       active -= 1;
       return 0;
@@ -373,10 +392,10 @@ test("concurrent push calls stay sequential and preserve call order", async () =
   const second = new Float32Array(CHUNK).fill(2);
   const firstPush = session.pushAudio(first);
   const secondPush = session.pushAudio(second);
-  await firstStarted.promise;
+  await withTimeout(firstStarted.promise, "first wake start");
   assert.equal(calls.wakeChunks.length, 1);
   releaseFirst.resolve();
-  await Promise.all([firstPush, secondPush]);
+  await withTimeout(Promise.all([firstPush, secondPush]), "sequential pushes");
 
   assert.equal(maxActive, 1);
   assert.equal(calls.wakeChunks.length, 2);
@@ -395,7 +414,7 @@ test("drops new samples that would exceed the queued audio backlog", async () =>
       pushCount += 1;
       if (pushCount === 1) {
         firstStarted.resolve();
-        await releaseFirst.promise;
+        await withTimeout(releaseFirst.promise, "first backlog release");
       }
       return 0;
     },
@@ -403,11 +422,11 @@ test("drops new samples that would exceed the queued audio backlog", async () =>
   await session.start();
 
   const firstPush = session.pushAudio(new Float32Array(CHUNK).fill(1));
-  await firstStarted.promise;
+  await withTimeout(firstStarted.promise, "first backlog start");
   const backlogPush = session.pushAudio(new Float32Array(MAX_BACKLOG_SAMPLES).fill(2));
   await session.pushAudio(new Float32Array(1).fill(3));
   releaseFirst.resolve();
-  await Promise.all([firstPush, backlogPush]);
+  await withTimeout(Promise.all([firstPush, backlogPush]), "backlog pushes");
 
   assert.ok(seenFirstSamples.includes(2));
   assert.equal(seenFirstSamples.includes(3), false);
@@ -461,7 +480,7 @@ function makeWaitHarness({ waitBeforeListening, onResult } = {}) {
   };
   const speechDetector = {
     async push(frame) {
-      return [frame[0] === 1000 ? 0.9 : 0.1];
+      return [frame.some((sample) => sample >= 1000) ? 0.9 : 0.1];
     },
     async reset() {
       calls.resets.speech += 1;
@@ -516,7 +535,7 @@ test("waits after reporting a result and before resetting detectors or listening
   await session.start();
 
   const processing = session.pushAudio(makeSessionAudio());
-  await started.promise;
+  await withTimeout(started.promise, "speech wait start");
   assert.deepEqual(calls.events, ["result", "wait"]);
   assert.equal(session.getState(), "processing");
   assert.deepEqual(calls.results.map(({ reason }) => reason), ["end-of-speech"]);
@@ -527,7 +546,7 @@ test("waits after reporting a result and before resetting detectors or listening
   assert.equal(session.getState(), "processing");
 
   release.resolve();
-  await processing;
+  await withTimeout(processing, "speech wait completion");
   assert.equal(session.getState(), "listening");
   assert.ok(calls.resets.wake > calls.resetsAtWait.wake);
   assert.ok(calls.resets.speech > calls.resetsAtWait.speech);
@@ -563,12 +582,12 @@ test("stop during the wait leaves the session off and does not repeat the result
   await session.start();
 
   const processing = session.pushAudio(makeSessionAudio());
-  await started.promise;
+  await withTimeout(started.promise, "speech wait start");
   await session.stop();
   assert.equal(session.getState(), "off");
 
   release.resolve();
-  await processing;
+  await withTimeout(processing, "recording completion");
   assert.equal(session.getState(), "off");
   assert.equal(calls.results.length, 1);
 });
@@ -597,4 +616,119 @@ test("rejects a non-function waitBeforeListening option", () => {
     () => createHandsFreeSession({ ...base, waitBeforeListening: true }),
     /waitBeforeListening must be a function/,
   );
+});
+
+test("records the last six wake chunks in order as pre-roll", async () => {
+  assert.equal(CHUNK * 6, PRE_ROLL_SAMPLES);
+  const { session, calls } = makeHarness({
+    wakeScores: [0, 0, 0, 0, 0, WAKE_THRESHOLD],
+    trackerOptions: {
+      endSilenceSec: 0.06,
+      noSpeechTimeoutSec: 0.3,
+      maxSec: 1,
+      frameSec: 0.03,
+    },
+    speechPush: (frame) => [frame[0] > 0 ? 0.9 : 0.1],
+  });
+  await session.start();
+
+  const expectedPreRoll = new Float32Array(PRE_ROLL_SAMPLES);
+  for (let chunkIndex = 0; chunkIndex < 6; chunkIndex += 1) {
+    const chunk = new Float32Array(CHUNK).fill((chunkIndex + 1) * 1000);
+    expectedPreRoll.set(chunk, chunkIndex * CHUNK);
+    await session.pushAudio(chunk);
+  }
+
+  assert.equal(session.getState(), "recording");
+  assert.equal(calls.speechFrames.length, PRE_ROLL_SAMPLES / FRAME);
+  await session.pushAudio(new Float32Array(FRAME * 2));
+  assert.equal(calls.results.length, 1);
+
+  const expected = new Float32Array(PRE_ROLL_SAMPLES + FRAME * 2);
+  expected.set(expectedPreRoll);
+  for (let index = 0; index < PRE_ROLL_SAMPLES; index += 1) {
+    expected[index] /= 32768;
+  }
+  assert.deepEqual(calls.encoded[0], expected);
+});
+
+test("uses available pre-roll and trims its front to a frame boundary", async () => {
+  const { session, calls } = makeHarness({
+    wakeScores: [WAKE_THRESHOLD],
+    trackerOptions: {
+      endSilenceSec: 0.06,
+      noSpeechTimeoutSec: 0.3,
+      maxSec: 1,
+      frameSec: 0.03,
+    },
+    speechPush: (frame) => [frame[0] > 0 ? 0.9 : 0.1],
+  });
+  await session.start();
+
+  const triggerChunk = Float32Array.from({ length: CHUNK }, (_, index) => index + 1);
+  const trimFromFront = CHUNK % FRAME;
+  await session.pushAudio(triggerChunk);
+  assert.equal(calls.speechFrames.length, Math.floor(CHUNK / FRAME));
+  await session.pushAudio(new Float32Array(FRAME * 2));
+
+  const expectedLength = CHUNK - trimFromFront + FRAME * 2;
+  assert.equal(calls.encoded[0].length, expectedLength);
+  assert.equal(calls.encoded[0][0], (trimFromFront + 1) / 32768);
+  assert.equal(calls.encoded[0][CHUNK - trimFromFront], 0);
+});
+
+test("clears pre-roll after a recording and after stop", async () => {
+  const options = {
+    trackerOptions: {
+      endSilenceSec: 0.06,
+      noSpeechTimeoutSec: 0.3,
+      maxSec: 1,
+      frameSec: 0.03,
+    },
+    speechPush: (frame) => [frame[0] > 0 ? 0.9 : 0.1],
+  };
+  const afterRecording = makeHarness({ ...options, wakeScores: [WAKE_THRESHOLD, WAKE_THRESHOLD] });
+  await afterRecording.session.start();
+  await afterRecording.session.pushAudio(new Float32Array(CHUNK).fill(1000));
+  await afterRecording.session.pushAudio(new Float32Array(FRAME * 2));
+  assert.equal(afterRecording.session.getState(), "listening");
+
+  await afterRecording.session.pushAudio(new Float32Array(CHUNK).fill(2000));
+  await afterRecording.session.pushAudio(new Float32Array(FRAME * 2));
+  assert.equal(afterRecording.calls.encoded.length, 2);
+  assert.equal(afterRecording.calls.encoded[1][0], 2000 / 32768);
+  assert.equal(
+    afterRecording.calls.encoded[1].length,
+    CHUNK - (CHUNK % FRAME) + FRAME * 2,
+  );
+
+  const afterStop = makeHarness({ ...options, wakeScores: [0, WAKE_THRESHOLD] });
+  await afterStop.session.start();
+  await afterStop.session.pushAudio(new Float32Array(CHUNK).fill(1111));
+  await afterStop.session.stop();
+  await afterStop.session.start();
+  await afterStop.session.pushAudio(new Float32Array(CHUNK).fill(2222));
+  await afterStop.session.pushAudio(new Float32Array(FRAME * 2));
+  assert.equal(afterStop.calls.encoded.length, 1);
+  assert.equal(afterStop.calls.encoded[0][0], 2222 / 32768);
+});
+
+test("a recording that starts with pre-roll still ends on end-of-speech", async () => {
+  const { session, calls } = makeHarness({
+    wakeScores: [WAKE_THRESHOLD],
+    trackerOptions: {
+      endSilenceSec: 0.06,
+      noSpeechTimeoutSec: 0.3,
+      maxSec: 1,
+      frameSec: 0.03,
+    },
+    speechPush: (frame) => [frame[0] > 0 ? 0.9 : 0.1],
+  });
+  await session.start();
+
+  await session.pushAudio(new Float32Array(CHUNK).fill(1000));
+  assert.equal(session.getState(), "recording");
+  await session.pushAudio(new Float32Array(FRAME * 2));
+  assert.deepEqual(calls.results.map(({ reason }) => reason), ["end-of-speech"]);
+  assert.equal(session.getState(), "listening");
 });

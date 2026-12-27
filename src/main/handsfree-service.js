@@ -79,7 +79,7 @@ function createHandsFreeService({
     return createHandsFreeSession({
       wakeDetector: createWakeWordDetector(loadedRunners.wake),
       speechDetector: createSpeechDetector({ runVad: loadedRunners.speech.runVad }),
-      tracker: createEndOfSpeechTracker(),
+      tracker: createEndOfSpeechTracker({ minSpeechFrames: 6 }),
       encodeWav,
       runAudio,
       waitBeforeListening,

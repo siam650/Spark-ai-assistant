@@ -4,7 +4,9 @@ const { CHUNK } = require("./wakeword-detector");
 const { FRAME } = require("./speech-detector");
 
 const WAKE_THRESHOLD = 0.3;
-const SKIP_AFTER_WAKE_SAMPLES = 1600;
+const PRE_ROLL_SAMPLES = 7680;
+const PRE_ROLL_CHUNKS = 6;
+const SKIP_AFTER_WAKE_SAMPLES = 0;
 const MAX_BACKLOG_SAMPLES = 48000;
 const MAX_RECORD_SAMPLES = 160000;
 const FAILURE_RESULT = {
@@ -59,6 +61,7 @@ function createHandsFreeSession({
 
   let state = "off";
   let pendingSamples = new Float32Array(0);
+  let recentWakeChunks = [];
   let recordedFrames = [];
   let recordedSampleCount = 0;
   let skipRemaining = 0;
@@ -99,6 +102,7 @@ function createHandsFreeSession({
 
   function clearBuffers() {
     pendingSamples = new Float32Array(0);
+    recentWakeChunks = [];
     recordedFrames = [];
     recordedSampleCount = 0;
     skipRemaining = 0;
@@ -145,6 +149,25 @@ function createHandsFreeSession({
     combined.set(pendingSamples);
     combined.set(samples, pendingSamples.length);
     pendingSamples = combined;
+  }
+
+  function prependSamples(samples) {
+    const combined = new Float32Array(samples.length + pendingSamples.length);
+    combined.set(samples);
+    combined.set(pendingSamples, samples.length);
+    pendingSamples = combined;
+  }
+
+  function buildPreRoll() {
+    const sampleCount = recentWakeChunks.reduce((total, chunk) => total + chunk.length, 0);
+    const samples = new Float32Array(sampleCount);
+    let offset = 0;
+    for (const chunk of recentWakeChunks) {
+      samples.set(chunk, offset);
+      offset += chunk.length;
+    }
+    const trimFromFront = sampleCount % FRAME;
+    return samples.slice(trimFromFront);
   }
 
   function takeSamples(count) {
@@ -234,12 +257,18 @@ function createHandsFreeSession({
           return;
         }
         const chunk = takeSamples(CHUNK);
+        recentWakeChunks.push(new Float32Array(chunk));
+        if (recentWakeChunks.length > PRE_ROLL_CHUNKS) {
+          recentWakeChunks.shift();
+        }
         const score = await wakeDetector.push(chunk);
         if (generation !== sessionGeneration || state !== "listening") {
           return;
         }
         if (score >= wakeThreshold) {
           changeState("recording");
+          prependSamples(buildPreRoll());
+          recentWakeChunks = [];
           recordedFrames = [];
           recordedSampleCount = 0;
           skipRemaining = SKIP_AFTER_WAKE_SAMPLES;
@@ -366,6 +395,7 @@ function createHandsFreeSession({
 
 module.exports = {
   WAKE_THRESHOLD,
+  PRE_ROLL_SAMPLES,
   SKIP_AFTER_WAKE_SAMPLES,
   MAX_BACKLOG_SAMPLES,
   MAX_RECORD_SAMPLES,

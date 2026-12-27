@@ -111,3 +111,85 @@ test("options override thresholds and frame durations", () => {
     elapsedSec: 0.12,
   });
 });
+
+test("the default minimum speech run preserves one-frame speech detection", () => {
+  const tracker = createEndOfSpeechTracker({ endSilenceSec: 0.06, frameSec: 0.03 });
+
+  assert.equal(tracker.update(SPEECH_THRESHOLD), null);
+  assert.equal(tracker.update(0), null);
+  assert.deepEqual(tracker.update(0), {
+    done: true,
+    reason: "end-of-speech",
+    elapsedSec: 0.09,
+  });
+});
+
+test("short speech blips do not start speech and no-speech timeout still fires", () => {
+  const tracker = createEndOfSpeechTracker({
+    minSpeechFrames: 3,
+    endSilenceSec: 0.06,
+    noSpeechTimeoutSec: 0.15,
+    maxSec: 1,
+    frameSec: 0.03,
+  });
+
+  assert.equal(tracker.update(0.9), null);
+  assert.equal(tracker.update(0.9), null);
+  assert.equal(tracker.update(0), null);
+  assert.equal(tracker.update(0), null);
+  assert.deepEqual(tracker.update(0), {
+    done: true,
+    reason: "no-speech",
+    elapsedSec: 0.15,
+  });
+});
+
+test("exactly the configured consecutive speech frames start speech", () => {
+  const tracker = createEndOfSpeechTracker({
+    minSpeechFrames: 3,
+    endSilenceSec: 0.06,
+    frameSec: 0.03,
+  });
+
+  assert.equal(updateFrames(tracker, SPEECH_THRESHOLD, 3), null);
+  assert.equal(tracker.update(0), null);
+  assert.deepEqual(tracker.update(0), {
+    done: true,
+    reason: "end-of-speech",
+    elapsedSec: 0.15,
+  });
+});
+
+test("a below-threshold frame resets the consecutive speech count", () => {
+  const tracker = createEndOfSpeechTracker({
+    minSpeechFrames: 3,
+    endSilenceSec: 0.06,
+    noSpeechTimeoutSec: 0.6,
+    maxSec: 1,
+    frameSec: 0.03,
+  });
+
+  updateFrames(tracker, 0.9, 2);
+  assert.equal(tracker.update(0), null);
+  updateFrames(tracker, 0.9, 2);
+  assert.equal(tracker.update(0), null);
+  assert.equal(tracker.update(0), null);
+  assert.equal(tracker.update(0.9), null);
+  assert.equal(tracker.update(0.9), null);
+  assert.equal(tracker.update(0.9), null);
+  assert.equal(tracker.update(0), null);
+  assert.deepEqual(tracker.update(0), {
+    done: true,
+    reason: "end-of-speech",
+    elapsedSec: 0.36,
+  });
+});
+
+test("validates minSpeechFrames", () => {
+  for (const minSpeechFrames of [0, -1, 1.5, NaN, Infinity, "2", null]) {
+    assert.throws(
+      () => createEndOfSpeechTracker({ minSpeechFrames }),
+      /minSpeechFrames must be an integer/,
+    );
+  }
+});
