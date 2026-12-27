@@ -4,7 +4,7 @@
   "description": "An open-source offline-first AI voice assistant for Windows.",
   "main": "src/main/main.js",
   "scripts": {
-    "test": "node --test tests/core.test.js tests/ollama-client.test.js tests/executor.test.js tests/pipeline.test.js tests/command-service.test.js tests/renderer.test.js tests/transcriber.test.js tests/wav-encoder.test.js tests/transcribe-handler.test.js tests/microphone-permissions.test.js tests/app-aliases.test.js tests/open-folder.test.js tests/get-time.test.js",
+    "test": "node --test tests/core.test.js tests/ollama-client.test.js tests/executor.test.js tests/pipeline.test.js tests/command-service.test.js tests/renderer.test.js tests/transcriber.test.js tests/wav-encoder.test.js tests/transcribe-handler.test.js tests/microphone-permissions.test.js tests/app-aliases.test.js tests/open-folder.test.js tests/get-time.test.js tests/wakeword-detector.test.js",
     "start": "electron ."
   },
   "repository": {
@@ -21,5 +21,8 @@
   "homepage": "https://github.com/siam650/Spark-ai-assistant#readme",
   "devDependencies": {
     "electron": "^45.7.0"
+  },
+  "dependencies": {
+    "onnxruntime-node": "^1.31.1"
   }
 }
